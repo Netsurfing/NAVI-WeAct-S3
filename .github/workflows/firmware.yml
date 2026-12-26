@@ -1,0 +1,113 @@
+name: WeAct ESP32-S3
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zephyr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: navi
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Fetch pinned Zephyr and ESP32-S3 modules
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build device-tree-compiler gperf
+          python -m pip install west==1.5.0
+          west init -l navi
+          west update --narrow -o=--depth=1
+          python -m pip install -r zephyr/scripts/requirements-base.txt -r modules/hal/espressif/zephyr/requirements.txt imgtool==2.5.0
+          west blobs fetch hal_espressif --allow-regex '.*esp32s3/.*'
+      - name: Install verified Xtensa toolchain
+        run: |
+          cd "$RUNNER_TEMP"
+          url=https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1
+          curl -fsSL --retry 4 "$url/zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz" -o sdk.tar.xz
+          curl -fsSL --retry 4 "$url/toolchain_gnu_linux-x86_64_xtensa-espressif_esp32s3_zephyr-elf.tar.xz" -o xtensa.tar.xz
+          echo 'ca9bc0ff66fafca1dac9d592a36d953cf16d096a9d09b1c0357f021cf9f6a7eb  sdk.tar.xz' | sha256sum -c -
+          echo '904d42b75e4d819c58b0db640783911e508b9ee2a627eb5daffb907465a34be1  xtensa.tar.xz' | sha256sum -c -
+          mkdir -p sdk/gnu
+          tar xf sdk.tar.xz -C sdk --strip-components=1
+          tar xf xtensa.tar.xz -C sdk/gnu
+          echo "ZEPHYR_SDK_INSTALL_DIR=$RUNNER_TEMP/sdk" >> "$GITHUB_ENV"
+      - name: Build MCUboot and the application with only the public key
+        env:
+          ZEPHYR_TOOLCHAIN_VARIANT: zephyr
+        run: |
+          export ZEPHYR_BASE="$PWD/zephyr"
+          west build --sysbuild -b weact_esp32s3_b/esp32s3/procpu -d build navi/apps/navi-weact -- \
+            "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$PWD/navi/firmware/navi-weact-public.pem\"" \
+            "-Dnavi-weact_SIGNING_SCRIPT=$PWD/navi/tools/external_sign.cmake"
+          for image in mcuboot navi-weact; do
+            mkdir -p "unsigned/$image/zephyr"
+            cp "build/$image/zephyr/"{.config,zephyr.dts,zephyr.bin} "unsigned/$image/zephyr/"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: internal-zephyr
+          path: unsigned/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    needs: zephyr
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: internal-zephyr
+          path: unsigned
+      - name: Validate version and board
+        run: |
+          python -m pip install imgtool==2.5.0 littlefs-python==0.19.2
+          version=$(sed -n 's/^CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION="\(.*\)"$/\1/p' unsigned/navi-weact/zephyr/.config)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          grep -aFq "$version" unsigned/navi-weact/zephyr/zephyr.bin
+          grep -aFq 'weact_esp32s3_b/esp32s3/procpu' unsigned/navi-weact/zephyr/zephyr.bin
+          echo "FW_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Sign MCUboot image
+        working-directory: ${{ runner.temp }}
+        env:
+          KEY_B64: ${{ secrets.MCUBOOT_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEY_B64"
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          unset KEY_B64
+          app="$GITHUB_WORKSPACE/unsigned/navi-weact/zephyr"
+          python -I -m imgtool.main sign --version "$FW_VERSION" --header-size 0x20 --slot-size 0x181000 --align 4 --key "$key" "$app/zephyr.bin" "$app/zephyr.signed.bin"
+      - name: Check signatures, partitions and LittleFS readback
+        run: |
+          python tools/package_firmware.py unsigned python firmware/navi-weact-public.pem
+          (cd firmware && sha256sum -c SHA256SUMS)
+          mkdir dist
+          cp firmware/navi-weact-{first-install,update}-"$FW_VERSION".bin dist/
+          cmp unsigned/navi-weact/zephyr/zephyr.signed.bin "dist/navi-weact-update-$FW_VERSION.bin"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-firmware
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
