@@ -6,7 +6,11 @@ Zephyr 固件 **1.0.9+14** 与 Flutter 服务站 **1.4.0+6**。支持 U13T 读�
 
 [接线和使用说明](S3-使用说明.md) · [在线升级 BIN](firmware/navi-weact-update-1.0.9+14.bin) · [固件校验值](firmware/SHA256SUMS) · [旧版移植记录](docs/history.md)
 
-## 获取 Android APK
+## 下载服务站
+
+在 [版本下载页](https://github.com/Netsurfing/NAVI-WeAct-S3/releases) 获取已发布的 Windows x64 压缩包、Android ARM64 安装包和升级固件。Windows 解压后保留整个目录，运行 `NAVI-S3.exe`。首次配对与写入热点密码需要 Windows 服务站通过 USB 连接开发板。
+
+如需最新一次 Android 构建，按以下步骤操作。
 
 1. 登录有仓库权限的 GitHub 账号，打开 [Android APK 构建](https://github.com/Netsurfing/NAVI-WeAct-S3/actions/workflows/android.yml)，选择最近一次成功的运行。
 2. 在 **Artifacts** 下载 `NAVI-S3-Android-1.4.0-arm64`，解压得到 APK 和 SHA-256 文件。`internal-build` 仅供签名任务使用。
@@ -36,4 +40,4 @@ Zephyr 固件 **1.0.9+14** 与 Flutter 服务站 **1.4.0+6**。支持 U13T 读�
 
 固件使用 [west.yml](west.yml) 固定的 Zephyr 修订和 Espressif HAL，需执行 `west blobs fetch hal_espressif`。Windows 构建脚本 [build.ps1](build.ps1) 默认使用本机的 west 工作区和独立构建目录，可通过参数调整。升级已部署板卡需要与 MCUboot 匹配的私钥，固件私钥不进仓库，也不提供给 Android 构建。检查镜像和电机逻辑用 `tools/selftest.py`，通信测试用 `tools/test_station.py`。
 
-Windows 服务站依次运行 `tools/build_link.ps1` 和 `station_flutter/build.ps1`。已有本地发布包、历史固件和编译缓存保留在开发机。Android 以 [GitHub Actions 工作流](.github/workflows/android.yml) 为准。
+Windows 服务站依次运行 `tools/build_link.ps1` 和 `station_flutter/build.ps1`。Windows 发布包通过 Releases 提供，历史固件和编译缓存保留在开发机。Android 以 [GitHub Actions 工作流](.github/workflows/android.yml) 为准。
