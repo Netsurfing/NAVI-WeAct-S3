@@ -27,7 +27,7 @@ jobs:
           west init -l navi
           west update --narrow -o=--depth=1
           python -m pip install -r zephyr/scripts/requirements-base.txt -r modules/hal/espressif/zephyr/requirements.txt imgtool==2.5.0
-          west blobs fetch hal_espressif --allow-regex '.*esp32s3/.*'
+          west blobs fetch hal_espressif
       - name: Install verified Xtensa toolchain
         run: |
           cd "$RUNNER_TEMP"
@@ -62,7 +62,7 @@ jobs:
 
   sign:
     needs: zephyr
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
