@@ -44,6 +44,8 @@ static struct { int period; } drive = {50000}, back = {50000};
 struct reading { int mv, ma, mw, alert, shunt, error; };
 static int taps, toggles;
 static void debug_audio(int v) { taps++; }
+static int grants;
+static void radio_authorize(void) { grants++; }
 static void radio_toggle(void) { toggles++; }
 static int atomic_clear(atomic_t *p) { int v=*p; *p=0; return v; }
 struct device;
@@ -181,7 +183,7 @@ int simulate_motor(void) {
     CHECK(!motor_cmd("start",30) && !motor_cmd("stop",0));
     presses(2,0);
     presses(7,1); presses(38,0);
-    CHECK(feedback==18 && !toggles && !taps);
+    CHECK(feedback==18 && grants==1 && !toggles && !taps);
     feedback=0;
     presses(7,1); presses(10,0); presses(8,1); presses(40,0);
     CHECK(taps==1 && !toggles && feedback==0);

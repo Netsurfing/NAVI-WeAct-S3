@@ -206,6 +206,21 @@ static int setup_ap(bool enable)
 	return 0;
 }
 
+/* A short idle KEY press permits one remote admin command for 15 seconds. */
+static atomic_t admin_grant;
+void radio_authorize(void)
+{
+	if (radio_active()) {
+		atomic_set(&admin_grant, k_uptime_get_32() | 1U);
+	}
+}
+
+static bool admin_allowed(void)
+{
+	uint32_t stamp = atomic_clear(&admin_grant);
+	return stamp && ((k_uptime_get_32() | 1U) - stamp) < 15000U;
+}
+
 static int apply_radio(enum radio_action action)
 {
 	bool enable = action == RADIO_TOGGLE ? !radio_active() : action == RADIO_ON;
@@ -218,6 +233,7 @@ static int apply_radio(enum radio_action action)
 			enable ? "on" : "off");
 		return -EBUSY;
 	}
+	atomic_clear(&admin_grant);
 	int rc = setup_ap(enable);
 	atomic_set(&radio_error, rc);
 	motor_release_update();
@@ -253,6 +269,8 @@ static int radio_command(enum radio_action action)
  * Retransmitted keep packets can never restart a stopped motor. */
 static uint32_t challenge;
 static int64_t expires;
+/* Only the AP thread sets this flag and completes the reserved shutdown. */
+static bool pending_off;
 static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 {
 	int rc = -EINVAL;
@@ -271,7 +289,14 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 		rc = debug_audio(-1);
 	} else if (!strcmp(op, "radio")) {
 		if (wifi) {
-			rc = -EACCES;
+			if (strcmp(arg, "off") || !admin_allowed()) {
+				rc = -EACCES;
+			} else if (!motor_reserve_update()) {
+				rc = -EBUSY;
+			} else {
+				pending_off = true;
+				rc = 0;
+			}
 		} else if (!strcmp(arg, "on")) {
 			rc = radio_command(RADIO_ON);
 		} else if (!strcmp(arg, "off")) {
@@ -288,12 +313,14 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 				atomic_clear(&radio_error);
 			}
 		}
-	} else if (!wifi && !strcmp(op, "pairhex")) {
+	} else if (!strcmp(op, "pairhex")) {
 		char key[PSK_MAX_LEN + 1];
 		int length = passphrase_decode(arg, key, sizeof(key));
 		if (length < 0) {
 			rc = length;
-		} else if (radio_active() || !motor_reserve_update()) {
+		} else if (wifi && !admin_allowed()) {
+			rc = -EACCES;
+		} else if ((!wifi && radio_active()) || !motor_reserve_update()) {
 			rc = -EBUSY;
 		} else {
 			rc = password_write(key, (size_t)length);
@@ -332,7 +359,7 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	int dir = motor_settings(&saved, &speed, &local);
 	int threshold, duration, elapsed;
 	int guard = guard_status(&threshold, &duration, &elapsed);
-	snprintk(out, size, "V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+	snprintk(out, size, "P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
 		 threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wifi ? challenge : 0);
@@ -391,9 +418,12 @@ static void server(void *a, void *b, void *c)
 		}
 		struct net_sockaddr_in peer;
 		net_socklen_t len = sizeof(peer);
-		char buf[64], out[192];
+		char buf[144], out[192];
 		int n = zsock_recvfrom(fd, buf, sizeof(buf), 0, (void *)&peer, &len);
 		if (n <= 0 || n >= sizeof(buf)) {
+			continue;
+		}
+		if (memchr(buf, 0, n)) {
 			continue;
 		}
 		buf[n] = 0;
@@ -403,6 +433,17 @@ static void server(void *a, void *b, void *c)
 		}
 		dispatch(buf, arg ? arg : "", true, out, sizeof(out));
 		zsock_sendto(fd, out, strlen(out), 0, (void *)&peer, len);
+		if (pending_off) {
+			pending_off = false;
+			k_msleep(150);
+			int rc = setup_ap(false);
+			atomic_set(&radio_error, rc);
+			if (!rc) {
+				zsock_close(fd);
+				fd = -1;
+			}
+			motor_release_update();
+		}
 	}
 }
 K_THREAD_DEFINE(ap_server, 4608, server, NULL, NULL, NULL, 7, 0, 0);

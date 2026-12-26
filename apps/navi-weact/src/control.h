@@ -11,6 +11,7 @@ int guard_status(int *mv, int *ms, int *elapsed);
 int motor_save(int packed);
 int motor_settings(int *saved, int *speed, int *local);
 extern atomic_t direction_flash;
+void radio_authorize(void);
 void radio_toggle(void);
 bool radio_active(void);
 int debug_audio(int level);

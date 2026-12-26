@@ -2,6 +2,9 @@ name: WeAct ESP32-S3
 
 on:
   workflow_call:
+    secrets:
+      MCUBOOT_KEY_BASE64:
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -27,7 +30,19 @@ jobs:
           west init -l navi
           west update --narrow -o=--depth=1
           python -m pip install -r zephyr/scripts/requirements-base.txt -r modules/hal/espressif/zephyr/requirements.txt imgtool==2.5.0
-          west blobs fetch hal_espressif
+          # Zephyr verifies every entry. Keep all S3 checksums and omit unrelated SoCs.
+          python - <<'PY'
+          import pathlib, yaml
+          path = pathlib.Path('modules/hal/espressif/zephyr/module.yml')
+          doc = yaml.safe_load(path.read_text())
+          doc['blobs'] = [b for b in doc['blobs'] if b['path'].startswith('lib/esp32s3/')]
+          assert doc['blobs']
+          path.write_text(yaml.safe_dump(doc, sort_keys=False))
+          PY
+          for delay in 4 12 30 60; do
+            west blobs fetch hal_espressif && break
+            sleep "$delay"
+          done
       - name: Install verified Xtensa toolchain
         run: |
           cd "$RUNNER_TEMP"

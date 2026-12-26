@@ -471,6 +471,7 @@ static void monitor(void *a, void *b, void *c)
 				if (clicks == 2) {
 					debug_audio(-1);
 				} else {
+					radio_authorize();
 					atomic_set(&feedback, 18);
 				}
 			}
