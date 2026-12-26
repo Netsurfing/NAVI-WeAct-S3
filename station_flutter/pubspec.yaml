@@ -1,0 +1,16 @@
+name: navi_s3
+description: NAVI S3 desktop and Android service station
+publish_to: none
+version: 1.4.0+6
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.7
+  file_selector: ^1.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

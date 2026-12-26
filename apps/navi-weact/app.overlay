@@ -1,0 +1,127 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+#include "partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,console = &navi_cdc;
+		zephyr,shell-uart = &navi_cdc;
+	};
+
+	aliases {
+		audio-amp = &amplifier;
+		u13t = &u13t0;
+	};
+
+	zephyr,user {
+		pwms = <&mcpwm0 0 PWM_USEC(50) PWM_POLARITY_NORMAL>,
+		       <&mcpwm0 1 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		run-gpios = <&gpio0 4 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		awake-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
+		fault-gpios = <&gpio0 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		alert-gpios = <&gpio0 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+};
+
+/* WeAct ESP32-S3-B schematic (SW1 KEY@USER): pressing the key connects
+ * GPIO45 to 3V3, and R8 (10 kOhm) pulls it down when released. The upstream
+ * board DTS describes this key as active low, which makes it read pressed
+ * forever and prevents every KEY gesture from starting.
+ */
+&button1 {
+	gpios = <&gpio1 13 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+};
+
+/* The WeAct defaults also route I2S0 to GPIO4..7, 15..17 and I2S1 to 18.
+ * Route only the required outputs. WS2812 and audio use separate DMA TXs.
+ */
+&pinctrl {
+	navi_bus: navi_bus {
+		group1 {
+			pinmux = <I2C0_SDA_GPIO9>, <I2C0_SCL_GPIO10>;
+			bias-pull-up;
+			drive-open-drain;
+			output-high;
+		};
+	};
+	navi_rgb: navi_rgb {
+		group1 {
+			pinmux = <I2S0_O_SD_GPIO48>;
+			output-enable;
+		};
+	};
+	navi_audio: navi_audio {
+		group1 {
+			pinmux = <I2S1_O_WS_GPIO5>, <I2S1_O_BCK_GPIO6>, <I2S1_O_SD_GPIO7>;
+			output-enable;
+		};
+	};
+	navi_drv: navi_drv {
+		group1 {
+			pinmux = <MCPWM0_OUT0A_GPIO12>, <MCPWM0_OUT0B_GPIO13>;
+			output-enable;
+		};
+	};
+};
+
+&i2s0 {
+	pinctrl-0 = <&navi_rgb>;
+};
+
+/* Keep the single-pixel DMA frame alive longer between START and DRAIN. */
+&rgb_led {
+	reset-delay = <1500>;
+};
+
+&i2s1 {
+	pinctrl-0 = <&navi_audio>;
+	dmas = <&dma 5>;
+	dma-names = "tx";
+	status = "okay";
+
+	amplifier: amplifier@0 {
+		compatible = "maxim,max98357a";
+		reg = <0>;
+	};
+};
+
+&uart1 {
+	pinctrl-0 = <&uart1_default>; /* TX=17, RX=18 */
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+
+	u13t0: rfid-reader {
+		compatible = "qiaoyouling,u13t";
+		module-address = <0>;
+		response-timeout-ms = <300>;
+	};
+};
+
+&adc0 { status = "disabled"; };
+&i2c0 {
+	pinctrl-0 = <&navi_bus>;
+	clock-frequency = <100000>;
+	status = "okay";
+};
+&i2c1 { status = "disabled"; };
+&wifi { status = "okay"; };
+
+&mcpwm0 {
+	pinctrl-0 = <&navi_drv>;
+	pinctrl-names = "default";
+	prescale = <15>;
+	prescale-timer0 = <0>;
+	status = "okay";
+};
+
+zephyr_udc0: &usb_otg {
+	status = "okay";
+	navi_cdc: cdc-acm-uart {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};
+
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };

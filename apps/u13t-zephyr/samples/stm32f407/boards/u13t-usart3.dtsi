@@ -1,0 +1,19 @@
+/ {
+	aliases {
+		u13t = &u13t0;
+	};
+};
+
+&usart3 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&usart3_tx_pb10 &usart3_rx_pb11>;
+	pinctrl-names = "default";
+
+	u13t0: rfid-reader {
+		compatible = "qiaoyouling,u13t";
+		module-address = <0>;
+		response-timeout-ms = <300>;
+		status = "okay";
+	};
+};

@@ -1,0 +1,19 @@
+config U13T
+	bool "Qiaoyouling U13T RFID reader"
+	default y
+	depends on DT_HAS_QIAOYOULING_U13T_ENABLED
+	depends on MULTITHREADING && SERIAL && SERIAL_SUPPORT_INTERRUPT
+	select UART_INTERRUPT_DRIVEN
+	help
+	  Enable the UART driver for the Qiaoyouling U13T RFID reader.
+
+config U13T_INIT_PRIORITY
+	int "U13T driver initialization priority"
+	depends on U13T
+	default 80
+
+config U13T_GBK_TEXT
+	bool "Decode verified U13T card text from GBK"
+	depends on U13T
+	help
+	  Build the GBK decoder used by the default S50 text-reading example.

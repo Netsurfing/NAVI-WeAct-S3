@@ -1,0 +1,6 @@
+name: u13t
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

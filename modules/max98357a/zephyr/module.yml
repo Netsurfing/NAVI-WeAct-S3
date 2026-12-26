@@ -1,0 +1,6 @@
+name: max98357a
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

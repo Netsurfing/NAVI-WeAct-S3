@@ -1,0 +1,233 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:navi_s3/main.dart';
+import 'package:navi_s3/desk.dart';
+
+class Mock extends Link {
+  final calls = <String>[];
+  final args = <String>[];
+  int wifi = 0, direction = 0;
+  @override
+  Future<Json> call(
+    String op,
+    String arg,
+    ValueChanged<int> progress, {
+    Uint8List? bytes,
+  }) async {
+    calls.add(op);
+    args.add(arg);
+    if (op == 'ports')
+      return {
+        'ports': ['COM19'],
+      };
+    if (op == 'dir') direction = int.parse(arg);
+    final on = ['keep', 'start'].contains(op);
+    if (op == 'radio') wifi = arg == 'on' ? 1 : 0;
+    return {
+      'state': <String, dynamic>{
+        'version': '1.0.9+14',
+        'guard': 4, 'limit_mv': 7000, 'stable_ms': 2000, 'elapsed_ms': 2000,
+        'dir': direction, 'default_dir': 0, 'physical': 0, 'preset': 25,
+        'rc': 0,
+        'duty': on ? 13 : 0,
+        'target': on ? 15 : 0,
+        'fault': 0,
+        'volume': 55,
+        'ina': 0,
+        'mv': 7100,
+        'ma': -122,
+        'mw': -866,
+        'alert': 0,
+        'shunt': 10,
+        'wifi': wifi,
+        'ap_error': 0,
+      },
+      'key': arg,
+    };
+  }
+}
+
+void main() {
+  test('custom passphrase validation', () {
+    for (final valid in ['12345678', 'Navi Test! 2026', '~' * 63]) {
+      expect(passphraseIssue(valid), isNull, reason: valid);
+    }
+    expect(passphraseIssue('1234567'), contains('8–63'));
+    expect(passphraseIssue('A' * 64), contains('8–63'));
+    expect(passphraseIssue('密码密码密码密码'), contains('ASCII'));
+    expect(passphraseIssue('abc\x1f12345'), contains('ASCII'));
+  });
+
+  for (final w in [1200, 1024, 850, 720, 480, 360]) {
+    testWidgets('dashboard and pages $w', (t) async {
+      t.view.physicalSize = Size(w.toDouble(), 790);
+      t.view.devicePixelRatio = 1;
+      final d = Desk(client: Mock());
+      await t.pumpWidget(Navi(model: d));
+      expect(find.text('连接设备'), findsOneWidget);
+      await d.request('connect', 'Wi-Fi');
+      await t.pumpAndSettle();
+      expect(find.text('7.100'), findsOneWidget);
+      expect(find.text('-0.122'), findsOneWidget);
+      for (final i in [1, 2, 3, 0]) {
+        d.change(() => d.page = i);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+      }
+    });
+  }
+  testWidgets('save voltage threshold and duration without starting', (t) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await d.request('connect', 'COM19');
+    d.change(() => d.state.addAll({'guard': 0, 'limit_mv': 0, 'stable_ms': 0}));
+    await t.pumpAndSettle();
+    expect(find.text('未设置，禁止启动'), findsOneWidget);
+    final button = find.text('设置电压和时间');
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await t.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await t.enterText(fields.first, '7.125');
+    await t.enterText(fields.last, '2.5');
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存保护设置'));
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'guard');
+    expect(link.args.last, '7125025');
+    expect(link.calls, isNot(contains('start')));
+  });
+
+  testWidgets('reverse then save physical duty without starting', (t) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await d.request('connect', 'COM19');
+    await t.pumpAndSettle();
+    final reverse = find.text('反转 · 白灯');
+    await t.ensureVisible(reverse);
+    await t.pumpAndSettle();
+    await t.tap(reverse);
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'dir');
+    expect(link.args.last, '1');
+    final save = find.text('保存反转 · 15% 到设备');
+    await t.ensureVisible(save);
+    await t.pumpAndSettle();
+    await t.tap(save);
+    await t.pumpAndSettle();
+    await t.tap(find.text('确认保存'));
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'preset');
+    expect(link.args.last, '143');
+    expect(link.calls, isNot(contains('start')));
+  });
+
+  testWidgets('drive requires consent and Esc stops', (t) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await t.tap(find.text('连接设备'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('启动测试'));
+    await t.pumpAndSettle();
+    expect(link.calls, ['connect']);
+    await t.tap(find.text('确认启动'));
+    await t.pumpAndSettle();
+    expect(d.driving, true);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'stop');
+    expect(d.driving, false);
+  });
+  testWidgets('wireless hotspot can be started and stopped over USB', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    d.ports = ['COM19', 'Wi-Fi'];
+    d.port = 'COM19';
+    await t.pumpWidget(Navi(model: d));
+    await t.tap(find.text('连接设备'));
+    await t.pumpAndSettle();
+    expect(find.text('开启热点'), findsOneWidget);
+    await t.tap(find.text('开启热点'));
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'radio');
+    expect(d.state['wifi'], 1);
+    expect(find.text('关闭热点'), findsOneWidget);
+    await t.tap(find.text('关闭热点'));
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'radio');
+    expect(d.state['wifi'], 0);
+    expect(find.text('开启热点'), findsOneWidget);
+    expect(radioErrorText(-2), contains('密码'));
+    expect(d.port, 'COM19');
+  });
+  testWidgets('custom hotspot password is validated and written over USB', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    d.ports = ['COM19', 'Wi-Fi'];
+    d.port = 'COM19';
+    await t.pumpWidget(Navi(model: d));
+    await t.pumpAndSettle();
+    await t.tap(find.text('连接设备'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置密码'));
+    await t.pumpAndSettle();
+    expect(find.text('新热点密码'), findsOneWidget);
+    final field = find.byType(TextField);
+    await t.enterText(field, 'short');
+    await t.pump();
+    expect(find.text('密码长度需为 8–63 个字符'), findsOneWidget);
+    var submit = t.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '写入密码'),
+    );
+    expect(submit.onPressed, isNull);
+    await t.enterText(field, 'Navi Test! 2026');
+    await t.pump();
+    submit = t.widget<FilledButton>(find.widgetWithText(FilledButton, '写入密码'));
+    expect(submit.onPressed, isNotNull);
+    await t.tap(find.text('写入密码'));
+    await t.pumpAndSettle();
+    expect(link.calls.last, 'pair');
+    expect(link.args.last, 'Navi Test! 2026');
+    expect(find.text('NAVI-S3 热点密码'), findsOneWidget);
+    expect(find.text('Navi Test! 2026'), findsOneWidget);
+  });
+  testWidgets('random 24 character password remains available', (t) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    d.ports = ['COM19', 'Wi-Fi'];
+    d.port = 'COM19';
+    await t.pumpWidget(Navi(model: d));
+    await t.pumpAndSettle();
+    await t.tap(find.text('连接设备'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('设置密码'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('随机生成 24 位密码'));
+    await t.pump();
+    final value = t.widget<TextField>(find.byType(TextField)).controller!.text;
+    expect(value, matches(RegExp(r'^[0-9a-f]{24}$')));
+    expect(passphraseIssue(value), isNull);
+    expect(find.text('24/63'), findsOneWidget);
+  });
+}

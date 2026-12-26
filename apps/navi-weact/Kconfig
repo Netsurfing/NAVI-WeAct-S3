@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "NAVI WeAct ESP32-S3-B firmware"
+
+source "Kconfig.zephyr"
+
+config NAVI_MOTOR
+	bool "DRV8833 motor"
+	depends on I2C && GPIO && PWM && SHELL

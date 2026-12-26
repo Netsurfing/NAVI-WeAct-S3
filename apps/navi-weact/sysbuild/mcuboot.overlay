@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "../partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+&spi2 { status = "disabled"; };
+&spi3 { status = "disabled"; };
+&i2s0 { status = "disabled"; };
+&rgb_led { status = "disabled"; };

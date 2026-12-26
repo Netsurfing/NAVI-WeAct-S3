@@ -1,0 +1,481 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include "motor.h"
+#include "control.h"
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/pwm.h>
+#include <string.h>
+#include <zephyr/fs/fs.h>
+#include "places.h"
+
+#define CONFIG_FILE_PATH PLACES_MOUNT "/drive.bin"
+#define TEMP_FILE_PATH PLACES_MOUNT "/drive.tmp"
+
+static int store_drive(uint8_t value)
+{
+	struct fs_file_t file;
+	uint8_t data[] = {value, (uint8_t)~value};
+	fs_file_t_init(&file);
+	int rc = fs_open(&file, TEMP_FILE_PATH, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	if (rc) {
+		return rc;
+	}
+	ssize_t n = fs_write(&file, data, sizeof(data));
+	rc = fs_close(&file);
+	return rc || n != sizeof(data) ? -EIO : fs_rename(TEMP_FILE_PATH, CONFIG_FILE_PATH);
+}
+
+static uint8_t load_drive(void)
+{
+	struct fs_file_t file;
+	uint8_t data[3];
+	fs_file_t_init(&file);
+	if (fs_open(&file, CONFIG_FILE_PATH, FS_O_READ)) {
+		return 0;
+	}
+	ssize_t n = fs_read(&file, data, sizeof(data));
+	return !fs_close(&file) && n == 2 && (data[0] ^ data[1]) == 255 &&
+	       (data[0] & 127) <= 100 ? data[0] : 0;
+}
+
+#define GUARD_FILE PLACES_MOUNT "/guard.bin"
+#define GUARD_TEMP PLACES_MOUNT "/guard.tmp"
+
+static int write_guard(uint32_t value)
+{
+	struct fs_file_t file;
+	uint32_t words[] = {value, ~value};
+	fs_file_t_init(&file);
+	int rc = fs_open(&file, GUARD_TEMP, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+	if (rc) {
+		return rc;
+	}
+	ssize_t n = fs_write(&file, words, sizeof(words));
+	rc = fs_close(&file);
+	return rc || n != sizeof(words) ? -EIO : fs_rename(GUARD_TEMP, GUARD_FILE);
+}
+
+static int read_guard(void)
+{
+	struct fs_file_t file;
+	uint32_t words[3];
+	fs_file_t_init(&file);
+	if (fs_open(&file, GUARD_FILE, FS_O_READ)) {
+		return 0;
+	}
+	ssize_t n = fs_read(&file, words, sizeof(words));
+	return !fs_close(&file) && n == 8 && words[0] == ~words[1] ? (int)words[0] : 0;
+}
+
+#define USER DT_PATH(zephyr_user)
+static const struct pwm_dt_spec drive = PWM_DT_SPEC_GET(USER);
+static const struct pwm_dt_spec back = PWM_DT_SPEC_GET_BY_IDX(USER, 1);
+static const struct gpio_dt_spec run = GPIO_DT_SPEC_GET(USER, run_gpios);
+static const struct gpio_dt_spec awake = GPIO_DT_SPEC_GET(USER, awake_gpios);
+static const struct gpio_dt_spec fault = GPIO_DT_SPEC_GET(USER, fault_gpios);
+static const struct gpio_dt_spec key = GPIO_DT_SPEC_GET(DT_ALIAS(sw1), gpios);
+static K_MUTEX_DEFINE(lock);
+static bool ready, reserved;
+static bool reverse, physical, armed, pending;
+static int saved_dir, saved_speed, released, pushed;
+static int64_t coast_until;
+atomic_t direction_flash;
+
+static void disarm(void)
+{
+	pending = false;
+	armed = false;
+	released = pushed = 0;
+}
+
+static void restore_drive(uint8_t value)
+{
+	saved_dir = value >> 7;
+	reverse = saved_dir != 0;
+	saved_speed = value & 127;
+}
+
+int motor_settings(int *saved, int *speed, int *local)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	*saved = saved_dir;
+	*speed = saved_speed;
+	*local = physical;
+	int dir = reverse;
+	k_mutex_unlock(&lock);
+	return dir;
+}
+static int target, actual, failed;
+static int64_t deadline, inhibit_until;
+static int limit_mv, stable_ms, last_mv;
+static int64_t high_since = -1, last_sample = -1, next_step;
+static bool limiting;
+#define SAMPLE_TIMEOUT 40
+static atomic_t key_consumed;
+
+void motor_image_guard(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	disarm();
+	inhibit_until = k_uptime_get() + 2500;
+	atomic_set(&updating, 25);
+	k_mutex_unlock(&lock);
+}
+atomic_t updating, feedback;
+
+static void stop_locked(int error)
+{
+	disarm();
+	physical = false;
+	limiting = false;
+	high_since = -1;
+	if (target) {
+		coast_until = k_uptime_get() + 800;
+	}
+	target = actual = 0;
+	int sleep_error = gpio_pin_set_dt(&awake, 0);
+	int pwm_error = pwm_set_pulse_dt(&drive, 0);
+	int back_error = pwm_set_pulse_dt(&back, 0);
+	if (sleep_error || pwm_error || back_error) {
+		ready = false;
+		error = -EIO;
+	}
+	if (error) {
+		failed = error;
+	}
+}
+
+bool motor_reserve_update(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	bool ok = !reserved && !target;
+	if (ok) {
+		disarm();
+		reserved = true;
+		atomic_set(&updating, 12);
+	}
+	k_mutex_unlock(&lock);
+	return ok;
+}
+
+void motor_release_update(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	reserved = false;
+	k_mutex_unlock(&lock);
+}
+
+int motor_status(int *duty, int *err)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	*duty = actual;
+	*err = ready ? failed : -ENODEV;
+	int result = target;
+	k_mutex_unlock(&lock);
+	return result;
+}
+
+/* Low seven bits are the physical button duty, bit 7 selects reverse. */
+int motor_save(int packed)
+{
+	if (packed < 0 || packed > 228 || (packed & 127) > 100) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	if (!ready || target || reserved || k_uptime_get() < inhibit_until ||
+	    gpio_pin_get_dt(&run) != 0) {
+		k_mutex_unlock(&lock);
+		return -EBUSY;
+	}
+	reserved = true;
+	disarm();
+	k_mutex_unlock(&lock);
+	int rc = store_drive(packed);
+	k_mutex_lock(&lock, K_FOREVER);
+	if (!rc) {
+		restore_drive(packed);
+		atomic_set(&direction_flash, 15);
+	}
+	reserved = false;
+	k_mutex_unlock(&lock);
+	return rc;
+}
+
+/* Packed as millivolts * 1000 + tenths of a second. */
+static bool guard_valid(int packed)
+{
+	return packed / 1000 >= 2700 && packed / 1000 <= 10800 &&
+	       packed % 1000 >= 1 && packed % 1000 <= 600;
+}
+
+static void configure_guard(int packed)
+{
+	limit_mv = packed / 1000;
+	stable_ms = (packed % 1000) * 100;
+	high_since = -1;
+}
+
+int guard_save(int packed)
+{
+	if (!guard_valid(packed)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	if (!ready || target || reserved || k_uptime_get() < inhibit_until ||
+	    gpio_pin_get_dt(&run) != 0) {
+		k_mutex_unlock(&lock);
+		return -EBUSY;
+	}
+	reserved = true;
+	disarm();
+	k_mutex_unlock(&lock);
+	int rc = write_guard(packed);
+	k_mutex_lock(&lock, K_FOREVER);
+	if (!rc) {
+		configure_guard(packed);
+	}
+	reserved = false;
+	k_mutex_unlock(&lock);
+	return rc;
+}
+
+static bool fresh(int64_t now)
+{
+	return last_sample >= 0 && now - last_sample <= SAMPLE_TIMEOUT;
+}
+
+static bool qualified(int64_t now)
+{
+	return limit_mv && fresh(now) && high_since >= 0 &&
+	       last_sample - high_since >= stable_ms;
+}
+
+int guard_status(int *mv, int *ms, int *elapsed)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	int64_t now = k_uptime_get();
+	*mv = limit_mv;
+	*ms = stable_ms;
+	*elapsed = high_since < 0 || !fresh(now) ? 0 :
+		   (int)MIN(last_sample - high_since, stable_ms);
+	/* Unset, sensor unavailable, low, timing, ready, regulating, waiting switch held. */
+	int state = !limit_mv ? 0 : !fresh(now) ? 1 : last_mv <= limit_mv ? 2 :
+		    !qualified(now) ? (pending ? 6 : 3) : limiting ? 5 : 4;
+	k_mutex_unlock(&lock);
+	return state;
+}
+
+static void output_locked(int next)
+{
+	if (next != actual && pwm_set_pulse_dt(reverse ? &back : &drive,
+					       drive.period * next / 100)) {
+		stop_locked(-EIO);
+	} else {
+		actual = next;
+	}
+}
+
+static void tick(int64_t now)
+{
+	if (!target) {
+		return;
+	}
+	int pressed = gpio_pin_get_dt(&key);
+	if (pressed) {
+		atomic_set(&key_consumed, 1);
+	}
+	if (gpio_pin_get_dt(&fault) != 0 || pressed < 0) {
+		stop_locked(-EIO);
+	} else if (pressed || (physical ? gpio_pin_get_dt(&run) != 1 : now >= deadline)) {
+		stop_locked(0);
+	} else if (!fresh(now)) {
+		stop_locked(-ETIMEDOUT);
+		last_sample = -1;
+	} else if (actual > target) {
+		output_locked(target);
+	}
+}
+
+/* Process every acquired conversion, including dips between monitor ticks.
+ * Rise slowly, hold a small reserve and shed load faster than it is added. */
+void motor_sample(int mv, int error)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	int64_t now = k_uptime_get();
+	bool gap = !fresh(now);
+	int drop = gap ? 0 : last_mv - mv;
+	if (gap || error || !limit_mv || mv <= limit_mv) {
+		high_since = -1;
+		if (target) {
+			stop_locked(error || gap ? -ETIMEDOUT : -ERANGE);
+		}
+	}
+	last_sample = error ? -1 : now;
+	last_mv = mv;
+	if (!error && limit_mv && mv > limit_mv && high_since < 0) {
+		high_since = now;
+	}
+	tick(now);
+	if (target) {
+		int reserve = mv - limit_mv;
+		int next = actual;
+		if (reserve < 80 || (drop > 25 && reserve < 2 * drop + 80)) {
+			int cut = reserve < 40 || drop > 100 ? 5 : 1;
+			next = actual > cut ? actual - cut : 0;
+			next_step = now + 120;
+		} else if (reserve > 120 && now >= next_step && actual < target) {
+			next++;
+			next_step = now + (reserve > 250 ? 20 : 100);
+		}
+		limiting = next < target && (reserve <= 120 || next < actual);
+		output_locked(next);
+	}
+	k_mutex_unlock(&lock);
+}
+
+static int start_locked(int value, int64_t now, bool local)
+{
+	disarm();
+	if (gpio_pin_get_dt(&fault) || gpio_pin_set_dt(&awake, 1)) {
+		stop_locked(-EIO);
+		return -EIO;
+	}
+	physical = local;
+	failed = 0;
+	next_step = now + 20;
+	target = value;
+	deadline = now + 1500;
+	return 0;
+}
+
+static void poll_run(int down)
+{
+	int pressed = gpio_pin_get_dt(&run);
+	int64_t now = k_uptime_get();
+	if (!ready || reserved || target || down || now < inhibit_until ||
+	    !saved_speed || pressed < 0 || gpio_pin_get_dt(&fault)) {
+		disarm();
+	} else if (!pressed) {
+		pending = false;
+		pushed = 0;
+		if (released < 4 && ++released == 4) {
+			armed = true;
+		}
+	} else {
+		released = 0;
+		if (armed && ++pushed == 4) {
+			armed = false;
+			pending = limit_mv && now >= coast_until;
+		}
+		if (pending && qualified(now)) {
+			start_locked(saved_speed, now, true);
+		}
+	}
+}
+
+int motor_cmd(const char *op, int value)
+{
+	int rc = 0;
+	k_mutex_lock(&lock, K_FOREVER);
+	int64_t now = k_uptime_get();
+	tick(now);
+	if (!strcmp(op, "stop")) {
+		if (ready) {
+			stop_locked(0);
+		}
+	} else if (!ready || reserved || now < inhibit_until || gpio_pin_get_dt(&key) != 0) {
+		rc = -EBUSY;
+	} else if (!strcmp(op, "dir")) {
+		if (target || gpio_pin_get_dt(&run) != 0 || value < 0 || value > 2) {
+			rc = -EBUSY;
+		} else {
+			reverse = value == 2 ? !reverse : value;
+			atomic_set(&direction_flash, 15);
+		}
+	} else if (value < 1 || value > 100) {
+		rc = -EINVAL;
+	} else if (!strcmp(op, "start") && !target) {
+		rc = gpio_pin_get_dt(&run) || now < coast_until ? -EBUSY :
+		     !qualified(now) ? -EAGAIN :
+		     start_locked(value, now, false);
+	} else if (!strcmp(op, "keep") && target && !physical) {
+		target = value;
+		deadline = now + 1500;
+	} else {
+		rc = -EACCES;
+	}
+	k_mutex_unlock(&lock);
+	return rc;
+}
+
+static void monitor(void *a, void *b, void *c)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	restore_drive(load_drive());
+	int config = read_guard();
+	if (guard_valid(config)) {
+		configure_guard(config);
+	}
+	bool button_ok = gpio_is_ready_dt(&key) && !gpio_pin_configure_dt(&key, GPIO_INPUT);
+	ready = gpio_is_ready_dt(&awake) && !gpio_pin_configure_dt(&awake, GPIO_OUTPUT_INACTIVE)
+		&& gpio_is_ready_dt(&run) && !gpio_pin_configure_dt(&run, GPIO_INPUT)
+		&& pwm_is_ready_dt(&back) && !pwm_set_pulse_dt(&back, 0)
+		&& gpio_is_ready_dt(&fault) && !gpio_pin_configure_dt(&fault, GPIO_INPUT)
+		&& pwm_is_ready_dt(&drive) && !pwm_set_pulse_dt(&drive, 0) && button_ok;
+	k_mutex_unlock(&lock);
+	int held = 0, gap = 0, clicks = 0;
+	bool consumed = true;
+	for (;;) {
+		int down = button_ok ? gpio_pin_get_dt(&key) : 0;
+		k_mutex_lock(&lock, K_FOREVER);
+		if (down && target) {
+			consumed = true;
+			gap = 0;
+		}
+		tick(k_uptime_get());
+		poll_run(down);
+		bool busy = reserved || target || k_uptime_get() < inhibit_until;
+		if (atomic_clear(&key_consumed)) {
+			consumed = true;
+			gap = 0;
+		}
+		k_mutex_unlock(&lock);
+		if (busy) {
+			if (down) {
+				consumed = true;
+			}
+			gap = 0;
+		}
+		if (!gap) {
+			clicks = 0;
+		}
+		if (down > 0) {
+			if (++held == 200 && !consumed && !busy) {
+				consumed = true;
+				gap = 0;
+				radio_toggle();
+			}
+		} else if (held) {
+			if (!consumed && !busy && held >= 4) {
+				if (++clicks == 3) {
+					gap = 0;
+					motor_cmd("dir", 2);
+				} else {
+					gap = 35;
+				}
+			}
+			held = 0;
+			consumed = false;
+		} else {
+			consumed = false;
+			if (gap && !--gap) {
+				if (clicks == 2) {
+					debug_audio(-1);
+				} else {
+					atomic_set(&feedback, 18);
+				}
+			}
+		}
+		k_msleep(10);
+	}
+}
+K_THREAD_DEFINE(drv_monitor, 2560, monitor, NULL, NULL, NULL, 2, 0, 0);

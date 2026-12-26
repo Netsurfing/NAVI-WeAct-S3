@@ -1,0 +1,114 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'station_flutter/**'
+      - 'firmware/navi-weact-update-1.0.9+10.bin'
+      - '.github/workflows/android.yml'
+    tags: ['android-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: station_flutter
+        shell: bash
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      FLUTTER_VERSION: '3.47.6'
+      FLUTTER_SHA256: f1631b9c2c8b3529323db412b0d1beacf4a748f8783b0d7cf599a8fd5f461675
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install Flutter from the verified Linux archive
+        run: |
+          archive="$RUNNER_TEMP/flutter.tar.xz"
+          curl -fsSL --retry 4 -o "$archive" "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          echo "$FLUTTER_SHA256  $archive" | sha256sum -c -
+          tar -xf "$archive" -C "$RUNNER_TEMP" --no-same-owner
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Resolve dependencies and check the station
+        run: |
+          flutter --version
+          flutter pub get --enforce-lockfile
+          mkdir -p testdata
+          cp ../firmware/navi-weact-update-1.0.9+10.bin testdata/
+          flutter analyze --no-pub
+          flutter test --no-pub --reporter expanded
+      - name: Compile Android ARM64
+        run: |
+          flutter build apk --release --target-platform android-arm64 --no-pub
+          mkdir -p staging
+          cp build/app/outputs/flutter-apk/app-release.apk staging/compiled.bin
+          sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+)\+[0-9]+$/\1/p' pubspec.yaml > staging/version
+          test -s staging/version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: internal-build
+          path: station_flutter/staging/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    needs: apk
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: internal-build
+          path: staging
+      - name: Sign with the existing NAVI Android certificate
+        id: package
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          CERT_SHA256: 27b1d46d0ed308881d34797b405639017076dbae972262593d4c9bc1bee5d9a1
+        run: |
+          set -euo pipefail
+          version=$(cat staging/version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          name="NAVI-S3-Android-$version-arm64"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          mkdir dist
+          apk="dist/$name.apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          test -n "$KEYSTORE_BASE64"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/navi.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false \
+            --out "$apk" staging/compiled.bin
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/signers"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$RUNNER_TEMP/signers"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep '^package: ' "$RUNNER_TEMP/badging" | grep -F "name='cn.navi.s3'" | grep -F "versionName='$version'"
+          grep '^native-code: ' "$RUNNER_TEMP/badging" | grep -E "^native-code: 'arm64-v8a'[[:space:]]*$"
+          cd dist
+          sha256sum "$name.apk" | tee "$name.apk.sha256" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

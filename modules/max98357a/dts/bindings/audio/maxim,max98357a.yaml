@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: Maxim MAX98357A I2S Class-D amplifier
+
+compatible: "maxim,max98357a"
+
+include: i2s-device.yaml
+
+properties:
+  sd-mode-gpios:
+    type: phandle-array
+    description: Optional amplifier enable GPIO. Logical active enables playback.
