@@ -8,7 +8,7 @@ import 'firmware_image.dart';
 import 'link.dart';
 import 'mcumgr.dart';
 
-/// Android companion transport. The phone joins the board's WPA2 hotspot and
+/// Android and iOS companion transport. The phone joins the board's WPA2 hotspot and
 /// talks directly to the ESP32-S3 over UDP; no desktop helper is involved.
 class AndroidLink extends Link {
   AndroidLink({
@@ -24,6 +24,7 @@ class AndroidLink extends Link {
   final int upgradePort;
   final Duration timeout;
   final int attempts;
+  bool _admin = false;
   VerifiedImage? _selected;
   String? _selectedName;
 
@@ -67,21 +68,29 @@ class AndroidLink extends Link {
             : await client.confirm(image),
       };
     }
-    if (op == 'pair' || op == 'radio') {
+    if ((op == 'pair' || op == 'radio') && !_admin) {
       throw Exception('此操作只能通过 USB 桌面服务站完成');
     }
     if (op == 'connect') {
-      if (arg != 'Wi-Fi') throw Exception('安卓服务站仅支持 Wi-Fi 连接');
+      if (arg != 'Wi-Fi') throw Exception('移动服务站仅支持 Wi-Fi 连接');
       final state = await _ask('status');
+      _admin = state['admin'] == true;
       return {'state': state, 'legacy': state['version'] == '1.0.9+6'};
     }
     String cmd;
-    if (['status', 'stop', 'tone'].contains(op)) {
+    if (op == 'pair' && RegExp(r'^[ -~]{8,63}$').hasMatch(arg)) {
+      cmd =
+          'pairhex ${arg.codeUnits.map((c) => c.toRadixString(16).padLeft(2, '0')).join()}';
+    } else if (op == 'radio' && arg == 'off') {
+      cmd = 'radio off';
+    } else if (['status', 'stop', 'tone'].contains(op)) {
       cmd = op;
     } else if (op == 'guard' && RegExp(r'^[0-9]{7,8}$').hasMatch(arg)) {
       cmd = 'guard $arg';
     } else if (op == 'start' ||
-        op == 'keep' || op == 'preset' || op == 'dir' ||
+        op == 'keep' ||
+        op == 'preset' ||
+        op == 'dir' ||
         op == 'volume' ||
         op == 'shunt') {
       if (!RegExp(r'^[0-9]{1,4}$').hasMatch(arg)) {
@@ -118,12 +127,14 @@ class AndroidLink extends Link {
       }
     });
     try {
+      final single = cmd.startsWith('start ') ||
+          cmd == 'tone' ||
+          cmd.startsWith('pairhex ') ||
+          cmd == 'radio off';
       final payload = utf8.encode(cmd);
-      for (
-        var attempt = 0;
-        attempt < (cmd.startsWith('start ') || cmd == 'tone' ? 1 : attempts) && !reply.isCompleted;
-        attempt++
-      ) {
+      for (var attempt = 0;
+          attempt < (single ? 1 : attempts) && !reply.isCompleted;
+          attempt++) {
         final sent = socket.send(payload, host, debugPort);
         if (sent != payload.length) {
           throw const SocketException('无法发送设备调试数据包');
@@ -131,7 +142,7 @@ class AndroidLink extends Link {
         try {
           return await reply.future.timeout(timeout);
         } on TimeoutException {
-          if (attempt + 1 == attempts || cmd.startsWith('start ') || cmd == 'tone') rethrow;
+          if (attempt + 1 == attempts || single) rethrow;
         }
       }
       return await reply.future;
@@ -173,14 +184,20 @@ Json? parseStateDatagram(List<int> data) {
   }
   final nonce = fields.last;
   if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(nonce)) return null;
-  final guard = RegExp(r'V ([0-9]+) ([0-9]+) ([0-9]+) ([0-6]) M ').firstMatch(text);
+  result['admin'] = text.contains('P 1 V ');
+  if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
+    result['debug'] = text.contains('D 1 P ');
+  }
+  final guard =
+      RegExp(r'V ([0-9]+) ([0-9]+) ([0-9]+) ([0-6]) M ').firstMatch(text);
   if (guard != null) {
     const keys = ['limit_mv', 'stable_ms', 'elapsed_ms', 'guard'];
     for (int i = 0; i < keys.length; i++) {
       result[keys[i]] = int.parse(guard.group(i + 1)!);
     }
   }
-  final motor = RegExp(r'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ').firstMatch(text);
+  final motor =
+      RegExp(r'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ').firstMatch(text);
   if (motor != null) {
     const keys = ['dir', 'default_dir', 'preset', 'physical'];
     for (int i = 0; i < keys.length; i++) {

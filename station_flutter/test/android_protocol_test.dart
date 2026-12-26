@@ -9,13 +9,30 @@ import 'package:navi_s3/firmware_image.dart';
 import 'package:navi_s3/mcumgr.dart';
 
 Uint8List _hex(String value) => Uint8List.fromList([
-  for (var i = 0; i < value.length; i += 2)
-    int.parse(value.substring(i, i + 2), radix: 16),
-]);
+      for (var i = 0; i < value.length; i += 2)
+        int.parse(value.substring(i, i + 2), radix: 16),
+    ]);
 
 void main() {
+  test('wireless admin capability and KEY mode', () async {
+    final server = await _DebugServer.start();
+    addTearDown(server.close);
+    server.prefix = 'D 1 P 1 V 7200 1000 1000 4 M 0 0 50 0 ';
+    final link =
+        AndroidLink(host: InternetAddress.loopbackIPv4, debugPort: server.port);
+    final connection = await link.call('connect', 'Wi-Fi', (_) {});
+    expect(connection['state']['debug'], isTrue);
+    await link.call('pair', '12345678', (_) {});
+    expect(server.commands.last, 'pairhex 3132333435363738');
+    await link.call('radio', 'off', (_) {});
+    expect(server.commands.last, 'radio off');
+  });
   test('Zephyr CBOR containers', () {
-    expect(Cbor.decode(_hex('bf66696d616765739fbf64736c6f7400ffffff')), {'images': [{'slot': 0}]});
+    expect(Cbor.decode(_hex('bf66696d616765739fbf64736c6f7400ffffff')), {
+      'images': [
+        {'slot': 0}
+      ]
+    });
     expect(() => Cbor.decode(_hex('bf6161')), throwsFormatException);
   });
   test('CBOR uses deterministic maps and decodes MCUmgr responses', () {
@@ -40,7 +57,8 @@ void main() {
 
   test('physical run reports direction independently of stored defaults', () {
     final state = parseStateDatagram(
-      'V 7000 2000 2000 5 M 1 0 25 1 S3 1.0.9+13 0 25 13 0 0 7100 -122 -866 0 100 55 1 0 CAFE END'.codeUnits,
+      'V 7000 2000 2000 5 M 1 0 25 1 S3 1.0.9+13 0 25 13 0 0 7100 -122 -866 0 100 55 1 0 CAFE END'
+          .codeUnits,
     );
     expect(state!['dir'], 1);
     expect(state['default_dir'], 0);
@@ -74,8 +92,8 @@ void main() {
   });
 
   test('signed update passes local hash and ECDSA P-256 verification', () {
-    final bytes = File('testdata/navi-weact-update-1.0.9+10.bin')
-        .readAsBytesSync();
+    final bytes =
+        File('testdata/navi-weact-update-1.0.9+10.bin').readAsBytesSync();
     final image = verifySignedImage(bytes);
     expect(image.version, '1.0.9+10');
     expect(image.size, 777852);
@@ -98,8 +116,8 @@ void main() {
       throwsA(predicate((e) => '$e'.contains('SHA-256'))),
     );
 
-    final wrongKeyBytes = File('testdata/navi-weact-update-1.0.9+10.bin')
-        .readAsBytesSync();
+    final wrongKeyBytes =
+        File('testdata/navi-weact-update-1.0.9+10.bin').readAsBytesSync();
     final view = ByteData.sublistView(wrongKeyBytes);
     final header = view.getUint16(8, Endian.little);
     final payload = view.getUint32(12, Endian.little);
@@ -193,6 +211,7 @@ class _DebugServer {
   _DebugServer(this.socket, this._subscription);
   final RawDatagramSocket socket;
   final StreamSubscription<RawSocketEvent> _subscription;
+  String prefix = '';
   final commands = <String>[];
 
   int get port => socket.port;
@@ -213,7 +232,8 @@ class _DebugServer {
         final target = command.startsWith('start ') ? 15 : 0;
         final reply =
             'S3 1.0.9+11 0 $target 13 0 0 7100 -122 -866 0 100 55 1 0 cafe END';
-        socket.send(reply.codeUnits, datagram.address, datagram.port);
+        socket.send(
+            (server.prefix + reply).codeUnits, datagram.address, datagram.port);
       }
     });
     server = _DebugServer(socket, subscription);
@@ -270,25 +290,25 @@ class _FakeSmpServer {
   }
 
   Map<String, dynamic> _states() => {
-    'images': [
-      {
-        'slot': 0,
-        'version': '1.0.9+10',
-        'hash': activeDigest,
-        'bootable': true,
-        'confirmed': activeConfirmed,
-        'active': true,
-      },
-      if (slot1Present)
-        {
-          'slot': 1,
-          'version': '1.0.9+11',
-          'hash': slot1Digest ?? Uint8List(32),
-          'bootable': true,
-          if (slot1Pending) 'pending': true,
-        },
-    ],
-  };
+        'images': [
+          {
+            'slot': 0,
+            'version': '1.0.9+10',
+            'hash': activeDigest,
+            'bootable': true,
+            'confirmed': activeConfirmed,
+            'active': true,
+          },
+          if (slot1Present)
+            {
+              'slot': 1,
+              'version': '1.0.9+11',
+              'hash': slot1Digest ?? Uint8List(32),
+              'bootable': true,
+              if (slot1Pending) 'pending': true,
+            },
+        ],
+      };
 
   void _handle(RawSocketEvent event) {
     if (event != RawSocketEvent.read) return;
@@ -333,7 +353,10 @@ class _FakeSmpServer {
           expect(body['image'], 0);
           expect(body['len'], 1800);
           expect(body['sha'], isA<Uint8List>());
-          expect(body['sha'], _hex('000b9676cbeea821ae9be758c441e5d6ed818af855a00897243a24b057c813f2'));
+          expect(
+              body['sha'],
+              _hex(
+                  '000b9676cbeea821ae9be758c441e5d6ed818af855a00897243a24b057c813f2'));
           slot1Digest = Uint8List.fromList(List.generate(32, (i) => 0xa0 + i));
         }
         received.addAll(chunk);

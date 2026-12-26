@@ -13,7 +13,7 @@ import update
 
 
 def passphrase_hex(text):
-    """Encode a WPA2 ASCII passphrase for the firmware's USB-only pairhex command."""
+    """Encode a WPA2 ASCII passphrase for the firmware's pairhex command."""
     try:
         raw = text.encode('ascii')
     except (AttributeError, UnicodeEncodeError):
@@ -72,10 +72,11 @@ class Bridge:
         if self.link.legacy:
             raise ValueError('旧版仅支持升级')
         key = None
-        if op == 'pair' and self.link.usb:
+        remote = getattr(self, 'admin', False) and not self.link.usb
+        if op == 'pair' and (self.link.usb or remote):
             cmd = 'pairhex ' + passphrase_hex(arg)
             key = arg
-        elif op == 'radio' and self.link.usb and arg in ('on', 'off'):
+        elif op == 'radio' and ((self.link.usb and arg in ('on', 'off')) or (remote and arg == 'off')):
             cmd = 'radio ' + arg
         elif op in ('status', 'stop', 'tone'):
             cmd = op
@@ -86,6 +87,11 @@ class Bridge:
         else:
             raise ValueError('不支持的操作')
         state = self.link.ask(cmd)
+        self.admin = getattr(state, 'admin', False)
+        if remote and cmd == 'radio off' and not state.rc:
+            self.link.close()
+            self.link = None
+            self.admin = False
         return dict(state=vars(state), key=key if not state.rc else None)
 
 

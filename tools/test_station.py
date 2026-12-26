@@ -78,6 +78,21 @@ class TestBench(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.handle('pair', password)
 
+    def test_wireless_admin(self):
+        from types import SimpleNamespace
+        from s3_bridge import Bridge
+        calls = []
+        state = station.decode(b'D 1 P 1 V 7100 1000 1000 4 M 1 0 25 0 ' + FRAME)
+        self.assertTrue(state.debug and state.admin)
+        bridge = Bridge()
+        bridge.link = SimpleNamespace(usb=None, legacy=False, close=lambda: None,
+                                      ask=lambda cmd: calls.append(cmd) or state)
+        bridge.handle('status')
+        bridge.handle('pair', '12345678')
+        bridge.handle('radio', 'off')
+        self.assertEqual(calls, ['status', 'pairhex 3132333435363738', 'radio off'])
+        self.assertIsNone(bridge.link)
+
     def test_decode(self):
         s = station.decode(b'uart:~$ s3 status\r\n' + FRAME + b'\r\n')
         self.assertEqual((s.mv, s.ma, s.mw, s.nonce), (7400, -1000, -7400, 'a10'))

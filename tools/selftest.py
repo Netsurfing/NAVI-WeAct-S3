@@ -195,6 +195,25 @@ int simulate_motor(void) {
     CHECK(!awake && !target && toggles==1 && taps==1 && !feedback);
     for (int i=0;i<3;i++) { presses(6,1); presses(9,0); }
     presses(45,0);
+    CHECK(motor_debug() && !reverse && taps==1 && !feedback && !target);
+    CHECK(motor_cmd("start",20)<0 && !motor_reserve_update());
+    run=1; presses(100,0); CHECK(!target); run=0;
+    for(int i=0;i<2;i++) { presses(6,1); presses(9,0); }
+    presses(40,0); CHECK(reverse && taps==1);
+    presses(59,1); CHECK(!target);
+    presses(1,1); CHECK(jogging && target==50 && awake);
+    presses(220,1); CHECK(actual==50 && backpulse==25000 && !pulse && toggles==1);
+    presses(1,0); CHECK(!target && !jogging && awake && pulse==50000 && backpulse==50000);
+    presses(30,0); CHECK(!pulse && !backpulse && !awake);
+    presses(60,0); presses(80,1); CHECK(jogging);
+    voltage=7000; presses(1,1); CHECK(!target && !awake);
+    voltage=7900; presses(150,1); CHECK(!target);
+    presses(10,0); presses(80,1); CHECK(jogging);
+    CHECK(!motor_cmd("stop",0) && !target && brake_until);
+    presses(120,1); CHECK(!target && !awake);
+    presses(10,0);
+    for (int i=0;i<3;i++) { presses(6,1); presses(9,0); }
+    presses(45,0); CHECK(!motor_debug() && reverse && !target);
     CHECK(reverse && taps==1 && !feedback && !target);
     CHECK(motor_save(101)<0 && motor_save(229)<0 && !motor_save(153));
     restore_drive(0);

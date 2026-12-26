@@ -1,0 +1,84 @@
+name: Build and publish NAVI S3
+
+on:
+  push:
+    branches: [main]
+    paths: ['station_flutter/**', 'apps/**', 'modules/**', 'tools/**', 'firmware/**', 'west.yml', '.github/workflows/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: navi-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  firmware:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/firmware.yml
+    secrets:
+      MCUBOOT_KEY_BASE64: ${{ secrets.MCUBOOT_KEY_BASE64 }}
+  android:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/android.yml
+    secrets:
+      ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+  windows:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/windows.yml
+  ios:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ios.yml
+  publish:
+    needs: [firmware, android, windows, ios]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: 'release-*'
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: 'NAVI-S3-Android-*'
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-files
+          path: windows
+      - name: Validate all six packages and publish a new version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version: ([0-9.]+)\+[0-9]+$/\1/p' station_flutter/pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "const stationVersion = '$version';" station_flutter/lib/updates.dart
+          tag=v$version
+          test -s windows/NAVI-S3.exe && test -s windows/S3-Link/S3-Link.exe || exit 1
+          cp dist/navi-weact-update-*.bin windows/
+          (cd windows && zip -q -r "../dist/NAVI-S3-Flutter-$version-Windows-x64.zip" .)
+          cd dist
+          packages=("NAVI-S3-Flutter-$version-Windows-x64.zip" "NAVI-S3-Android-$version-arm64.apk"
+            "NAVI-S3-iOS-$version-unsigned.ipa" "NAVI-S3-iOS-$version-simulator.zip"
+            navi-weact-update-*.bin navi-weact-first-install-*.bin)
+          test "${#packages[@]}" = 6
+          for file in "${packages[@]}"; do test -s "$file"; done
+          sha256sum -c *.apk.sha256
+          sha256sum "${packages[@]}" > "SHA256SUMS-$version.txt"
+          cat "SHA256SUMS-$version.txt" >> "$GITHUB_STEP_SUMMARY"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already exists. Published assets are immutable." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || exit 0
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "NAVI S3 $tag" \
+            --notes-file ../docs/release.md "${packages[@]}" "SHA256SUMS-$version.txt"
+          gh release edit "$tag" --draft=false --latest

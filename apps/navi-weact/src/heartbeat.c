@@ -40,7 +40,12 @@ static void heartbeat(void *a, void *b, void *c)
 		if (preview) {
 			atomic_dec(&direction_flash);
 		}
-		if (running || (preview && !fault && !transfer && !atomic_get(&radio_error))) {
+		bool debug = motor_debug();
+		if (debug && (fault || r.error)) {
+			pixel.r = phase % 4 < 2 ? 20 : 0;
+		} else if (debug && phase % 6 >= 3) {
+			/* Dark half of the direction blink, even with Wi-Fi active. */
+		} else if (debug || running || (preview && !fault && !transfer && !atomic_get(&radio_error))) {
 			int saved, speed, local;
 			if (motor_settings(&saved, &speed, &local)) {
 				pixel.r = pixel.g = pixel.b = 13;

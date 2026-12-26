@@ -359,8 +359,8 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	int dir = motor_settings(&saved, &speed, &local);
 	int threshold, duration, elapsed;
 	int guard = guard_status(&threshold, &duration, &elapsed);
-	snprintk(out, size, "P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
+	snprintk(out, size, "D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wifi ? challenge : 0);
 	return rc;

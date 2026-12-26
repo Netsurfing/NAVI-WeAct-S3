@@ -77,7 +77,16 @@ static K_MUTEX_DEFINE(lock);
 static bool ready, reserved;
 static bool reverse, physical, armed, pending;
 static int saved_dir, saved_speed, released, pushed;
-static int64_t coast_until;
+static int64_t coast_until, brake_until;
+static bool debug_mode, jogging;
+
+bool motor_debug(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	bool enabled = debug_mode;
+	k_mutex_unlock(&lock);
+	return enabled;
+}
 atomic_t direction_flash;
 
 static void disarm(void)
@@ -125,7 +134,8 @@ atomic_t updating, feedback;
 static void stop_locked(int error)
 {
 	disarm();
-	physical = false;
+	physical = jogging = false;
+	brake_until = 0;
 	limiting = false;
 	high_since = -1;
 	if (target) {
@@ -147,7 +157,7 @@ static void stop_locked(int error)
 bool motor_reserve_update(void)
 {
 	k_mutex_lock(&lock, K_FOREVER);
-	bool ok = !reserved && !target;
+	bool ok = !reserved && !target && !debug_mode;
 	if (ok) {
 		disarm();
 		reserved = true;
@@ -181,7 +191,7 @@ int motor_save(int packed)
 		return -EINVAL;
 	}
 	k_mutex_lock(&lock, K_FOREVER);
-	if (!ready || target || reserved || k_uptime_get() < inhibit_until ||
+	if (!ready || debug_mode || target || reserved || k_uptime_get() < inhibit_until ||
 	    gpio_pin_get_dt(&run) != 0) {
 		k_mutex_unlock(&lock);
 		return -EBUSY;
@@ -274,18 +284,43 @@ static void output_locked(int next)
 	}
 }
 
+/* DRV8833 slow decay: both inputs high and nSLEEP high. Disable
+ * the bridge while changing both PWM legs to avoid a reverse pulse. */
+static void brake_locked(int64_t now)
+{
+	stop_locked(0);
+	if (!ready || gpio_pin_get_dt(&fault) ||
+	    pwm_set_pulse_dt(&drive, drive.period) ||
+	    pwm_set_pulse_dt(&back, back.period) ||
+	    gpio_pin_set_dt(&awake, 1)) {
+		stop_locked(-EIO);
+		return;
+	}
+	brake_until = now + 300;
+}
+
 static void tick(int64_t now)
 {
+	if (brake_until) {
+		if (gpio_pin_get_dt(&fault) || !fresh(now)) {
+			stop_locked(-EIO);
+		} else if (now >= brake_until) {
+			stop_locked(0);
+		}
+		return;
+	}
 	if (!target) {
 		return;
 	}
 	int pressed = gpio_pin_get_dt(&key);
-	if (pressed) {
+	if (pressed && !jogging) {
 		atomic_set(&key_consumed, 1);
 	}
 	if (gpio_pin_get_dt(&fault) != 0 || pressed < 0) {
 		stop_locked(-EIO);
-	} else if (pressed || (physical ? gpio_pin_get_dt(&run) != 1 : now >= deadline)) {
+	} else if (jogging && (!pressed || gpio_pin_get_dt(&run) != 0)) {
+		brake_locked(now);
+	} else if (!jogging && (pressed || (physical ? gpio_pin_get_dt(&run) != 1 : now >= deadline))) {
 		stop_locked(0);
 	} else if (!fresh(now)) {
 		stop_locked(-ETIMEDOUT);
@@ -305,7 +340,7 @@ void motor_sample(int mv, int error)
 	int drop = gap ? 0 : last_mv - mv;
 	if (gap || error || !limit_mv || mv <= limit_mv) {
 		high_since = -1;
-		if (target) {
+		if (target || brake_until) {
 			stop_locked(error || gap ? -ETIMEDOUT : -ERANGE);
 		}
 	}
@@ -351,7 +386,7 @@ static void poll_run(int down)
 {
 	int pressed = gpio_pin_get_dt(&run);
 	int64_t now = k_uptime_get();
-	if (!ready || reserved || target || down || now < inhibit_until ||
+	if (debug_mode || !ready || reserved || target || down || now < inhibit_until ||
 	    !saved_speed || pressed < 0 || gpio_pin_get_dt(&fault)) {
 		disarm();
 	} else if (!pressed) {
@@ -379,10 +414,13 @@ int motor_cmd(const char *op, int value)
 	int64_t now = k_uptime_get();
 	tick(now);
 	if (!strcmp(op, "stop")) {
-		if (ready) {
+		if (jogging) {
+			brake_locked(now);
+		} else if (ready && !brake_until) {
 			stop_locked(0);
 		}
-	} else if (!ready || reserved || now < inhibit_until || gpio_pin_get_dt(&key) != 0) {
+		atomic_set(&key_consumed, 1);
+	} else if (debug_mode || !ready || reserved || now < inhibit_until || gpio_pin_get_dt(&key) != 0) {
 		rc = -EBUSY;
 	} else if (!strcmp(op, "dir")) {
 		if (target || gpio_pin_get_dt(&run) != 0 || value < 0 || value > 2) {
@@ -407,6 +445,31 @@ int motor_cmd(const char *op, int value)
 	return rc;
 }
 
+/* KEY gestures are local only. Each hold can start at most once. */
+static void debug_action(int clicks)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	int64_t now = k_uptime_get();
+	if (!reserved && !target && now >= inhibit_until) {
+		if (clicks == 3 && debug_mode) {
+			stop_locked(0);
+			debug_mode = false;
+		} else if (ready && gpio_pin_get_dt(&run) == 0) {
+			if (clicks == 3) {
+				disarm();
+				debug_mode = true;
+			} else if (debug_mode && clicks == 2) {
+				reverse = !reverse;
+			} else if (debug_mode && clicks == 0 && !brake_until &&
+				   now >= coast_until && qualified(now) &&
+				   gpio_pin_get_dt(&key) == 1) {
+				jogging = start_locked(50, now, false) == 0;
+			}
+		}
+	}
+	k_mutex_unlock(&lock);
+}
+
 static void monitor(void *a, void *b, void *c)
 {
 	k_mutex_lock(&lock, K_FOREVER);
@@ -427,12 +490,13 @@ static void monitor(void *a, void *b, void *c)
 	for (;;) {
 		int down = button_ok ? gpio_pin_get_dt(&key) : 0;
 		k_mutex_lock(&lock, K_FOREVER);
-		if (down && target) {
+		if (down < 0 || (down && target)) {
 			consumed = true;
 			gap = 0;
 		}
 		tick(k_uptime_get());
 		poll_run(down);
+		bool debug = debug_mode;
 		bool busy = reserved || target || k_uptime_get() < inhibit_until;
 		if (atomic_clear(&key_consumed)) {
 			consumed = true;
@@ -449,16 +513,23 @@ static void monitor(void *a, void *b, void *c)
 			clicks = 0;
 		}
 		if (down > 0) {
-			if (++held == 200 && !consumed && !busy) {
+			if (held < 201) {
+				held++;
+			}
+			if (held == (debug ? 60 : 200) && !consumed && !busy) {
 				consumed = true;
 				gap = 0;
-				radio_toggle();
+				if (debug) {
+					debug_action(0);
+				} else {
+					radio_toggle();
+				}
 			}
 		} else if (held) {
 			if (!consumed && !busy && held >= 4) {
 				if (++clicks == 3) {
 					gap = 0;
-					motor_cmd("dir", 2);
+					debug_action(3);
 				} else {
 					gap = 35;
 				}
@@ -468,7 +539,9 @@ static void monitor(void *a, void *b, void *c)
 		} else {
 			consumed = false;
 			if (gap && !--gap) {
-				if (clicks == 2) {
+				if (debug) {
+					debug_action(clicks);
+				} else if (clicks == 2) {
 					debug_audio(-1);
 				} else {
 					radio_authorize();

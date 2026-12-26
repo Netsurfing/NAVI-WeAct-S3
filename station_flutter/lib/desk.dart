@@ -8,6 +8,8 @@ import 'link.dart';
 
 export 'link.dart' show Json, Link;
 
+bool get mobile => Platform.isAndroid || Platform.isIOS;
+
 String? passphraseIssue(String value) {
   final units = value.codeUnits;
   if (units.length < 8 || units.length > 63) {
@@ -26,7 +28,7 @@ String radioErrorText(Object? raw) {
     -5 => '热点密钥损坏或网络地址配置失败',
     -11 => 'Wi-Fi 驱动暂时忙碌，请稍后重试',
     -12 => '可用内存不足，Wi-Fi 启动失败',
-    -13 => '此操作只能通过 USB 或板载 KEY 执行',
+    -13 => '请停机后短按 KEY 一次，等 1 秒，在 15 秒内重试',
     -16 => '电机正在运行或固件正在升级',
     -19 => '未找到 Wi-Fi 网络接口',
     -22 => 'Wi-Fi 驱动拒绝了热点参数',
@@ -40,8 +42,7 @@ String radioErrorText(Object? raw) {
 
 class Desk extends ChangeNotifier {
   final Link link;
-  Desk({Link? client})
-    : link = client ?? (Platform.isAndroid ? AndroidLink() : Link());
+  Desk({Link? client}) : link = client ?? (mobile ? AndroidLink() : Link());
   String port = 'Wi-Fi', note = '请选择连接方式。首次升级请使用 USB 串口。', path = '', job = '';
   List<String> ports = ['Wi-Fi'];
   Json state = {}, image = {};
@@ -119,12 +120,14 @@ class Desk extends ChangeNotifier {
           'pair',
           'volume',
           'shunt',
-          'dir', 'preset', 'guard', 'start',
+          'dir',
+          'preset',
+          'guard',
+          'start',
           'verify',
           'radio',
         ].contains(op) &&
-        active)
-      return null;
+        active) return null;
     if (op == 'start' && !ready) return null;
     if (op == 'stop' || op == 'close') urgent = '';
     job = op;
@@ -144,9 +147,11 @@ class Desk extends ChangeNotifier {
         ports = [...List<String>.from(result['ports']), 'Wi-Fi'];
         if (!online) port = ports.first;
         info(
-          Platform.isAndroid ? '请在手机 Wi-Fi 设置中加入 NAVI-S3，再点连接设备。' : ports.length == 1
-              ? '未检测到 NAVI USB 串口。可连接 NAVI-S3 热点后选择 Wi-Fi。'
-              : '已发现 ${ports.length - 1} 个 NAVI 串口',
+          mobile
+              ? '请在手机 Wi-Fi 设置中加入 NAVI-S3，再点连接设备。'
+              : ports.length == 1
+                  ? '未检测到 NAVI USB 串口。可连接 NAVI-S3 热点后选择 Wi-Fi。'
+                  : '已发现 ${ports.length - 1} 个 NAVI 串口',
         );
       } else if (op == 'close') {
         clear();
@@ -161,14 +166,14 @@ class Desk extends ChangeNotifier {
         info(
           msg.startsWith('Active')
               ? msg
-                    .replaceFirst('Active', '当前版本')
-                    .replaceFirst('confirmed=True', '已确认')
-                    .replaceFirst('confirmed=False', '试运行中')
+                  .replaceFirst('Active', '当前版本')
+                  .replaceFirst('confirmed=True', '已确认')
+                  .replaceFirst('confirmed=False', '试运行中')
               : msg.startsWith('Already')
-              ? '设备已运行所选版本'
-              : op == 'confirm'
-              ? '版本已确认，请重新连接'
-              : '已请求试运行重启，请重连检查后再确认版本',
+                  ? '设备已运行所选版本'
+                  : op == 'confirm'
+                      ? '版本已确认，请重新连接'
+                      : '已请求试运行重启，请重连检查后再确认版本',
         );
       } else {
         if (op == 'connect') {
@@ -188,23 +193,29 @@ class Desk extends ChangeNotifier {
         if (state['rc'] != 0) {
           driving = false;
           info(
-            op == 'radio'
-                ? '无法切换热点：${radioErrorText(state["rc"])}'
+            (op == 'radio' || op == 'pair')
+                ? '无线设置失败，请重试。${radioErrorText(state["rc"])}'
                 : '指令被拒绝 (${state['rc']})，请检查按键、驱动和运行状态',
             error: true,
           );
         } else if (op == 'start' || op == 'keep') {
           driving = urgent.isEmpty && state['target'] > 0;
-          if (op == 'start' && driving) info(Platform.isAndroid ? '电机测试中，点停止或按板载 KEY 停机' : '电机测试中，按 Esc 或板载 KEY 停止');
+          if (op == 'start' && driving)
+            info(mobile ? '电机测试中，点停止或按板载 KEY 停机' : '电机测试中，按 Esc 或板载 KEY 停止');
         } else if (op == 'radio') {
+          if (arg == 'off' && port == 'Wi-Fi') {
+            clear();
+            info('已请求关闭热点，长按 KEY 可重新开启');
+            return null;
+          }
           final on = arg == 'on' && state['wifi'] == 1;
           final off = arg == 'off' && state['wifi'] == 0;
           info(
             on
                 ? '热点已开启，使用已保存的密码连接 NAVI-S3'
                 : off
-                ? '热点已关闭'
-                : '热点状态未改变，请重试',
+                    ? '热点已关闭'
+                    : '热点状态未改变，请重试',
             error: !(on || off),
           );
         } else if (op != 'status' && op != 'connect') {
@@ -214,7 +225,7 @@ class Desk extends ChangeNotifier {
                   'guard': '电压门槛和稳定时间已保存，重新计时',
                   'preset': '默认方向和启动键设置已保存到设备',
                   'stop': '已发送停机指令',
-                  'pair': '自定义密码已保存，可点“开启热点”或长按 KEY',
+                  'pair': '密码已保存，下次开启热点时生效',
                   'volume': '音量已保存',
                   'tone': '已切换测试音',
                   'shunt': '分流阻值已应用，本次开机有效',

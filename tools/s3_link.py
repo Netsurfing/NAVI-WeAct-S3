@@ -15,9 +15,11 @@ def decode(data):
     extra = re.search(rb'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ', data)
     motor = dict(zip(('dir', 'default_dir', 'preset', 'physical'), map(int, extra.groups()))) if extra else {}
     guard = re.search(rb'V ([0-9]+) ([0-9]+) ([0-9]+) ([0-6]) M ', data)
+    if b'D 0 P ' in data or b'D 1 P ' in data:
+        motor['debug'] = b'D 1 P ' in data
     if guard:
         motor.update(zip(('limit_mv', 'stable_ms', 'elapsed_ms', 'guard'), map(int, guard.groups())))
-    return SimpleNamespace(**motor, version=line[0], nonce=line[-1], **dict(zip(
+    return SimpleNamespace(**motor, admin=b"P 1 V " in data, version=line[0], nonce=line[-1], **dict(zip(
         'rc target duty fault ina mv ma mw alert shunt volume wifi ap_error'.split(),
         map(int, line[1:-1]), strict=True)))
 
@@ -56,5 +58,3 @@ class Link:
                 sock.send(cmd.encode())
                 reply = sock.recv(512)
         return decode(reply)
-
-
