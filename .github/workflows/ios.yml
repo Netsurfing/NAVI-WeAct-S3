@@ -1,0 +1,58 @@
+name: iPhone and iPad
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install verified Flutter SDK
+        run: |
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 -o flutter.zip https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.47.6-stable.zip
+          echo 'a1946d3b6b3de15ce247dc89649df9035ce29e6b4e7ebe91919a25890ea2e79a  flutter.zip' | shasum -a 256 -c -
+          unzip -q flutter.zip
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned iPhone and iPad archive
+        working-directory: station_flutter
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign --no-pub
+          mkdir Payload dist
+          ditto build/ios/iphoneos/Runner.app Payload/Runner.app
+          plist=Payload/Runner.app/Info.plist
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = cn.navi.s3
+          version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+          lipo -verify_arch arm64 Payload/Runner.app/Runner
+          ditto -c -k --keepParent Payload "dist/NAVI-S3-iOS-$version-unsigned.ipa"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build and launch on iOS Simulator
+        working-directory: station_flutter
+        run: |
+          flutter build ios --simulator --debug --no-pub
+          app=build/ios/iphonesimulator/Runner.app
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" cn.navi.s3
+          ditto -c -k --keepParent "$app" "dist/NAVI-S3-iOS-$VERSION-simulator.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-ios
+          path: station_flutter/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -65,5 +65,5 @@ void main() {
       await File('preview.png').writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     });
-  }, skip: !Platform.isWindows);
+  }, skip: !Platform.isWindows || !File('C:/Windows/Fonts/msyh.ttc').existsSync());
 }

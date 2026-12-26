@@ -1,0 +1,60 @@
+name: Windows x64
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build and exercise the desktop bridge
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install cbor2==6.3.0 cryptography==51.0.0 imgtool==2.5.0 pyserial==3.5 smp==4.3.0 smpclient==7.4.0 pyinstaller==6.22.3
+          python -B tools/test_station.py -v
+          ./tools/build_link.ps1 -Out $env:RUNNER_TEMP -Python (Get-Command python).Source
+          $answer = '{"op":"verify","arg":"firmware/navi-weact-update-1.0.9+10.bin"}' | & "$env:RUNNER_TEMP/link-dist/S3-Link/S3-Link.exe" | ConvertFrom-Json
+          if ($answer.version -ne '1.0.9+10') { throw "Bridge verification failed: $answer" }
+      - name: Install verified Flutter SDK
+        run: |
+          $archive = "$env:RUNNER_TEMP/flutter.zip"
+          curl.exe -fsSL --retry 4 -o $archive https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.6-stable.zip
+          if ((Get-FileHash $archive).Hash -ne 'a01bb0d26de91bc23c97cd9ccfaad281a612fb8304213fdd5df1119a09404796') { throw "SDK digest" }
+          7z x $archive "-o$env:RUNNER_TEMP" -bd -bso0
+          git config --global --add safe.directory "$env:RUNNER_TEMP/flutter"
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+      - name: Compile and check Flutter
+        working-directory: station_flutter
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          flutter pub get --enforce-lockfile
+          New-Item testdata -ItemType Directory -Force
+          Copy-Item ../firmware/navi-weact-update-1.0.9+10.bin testdata/
+          flutter analyze --no-pub
+          flutter test --no-pub --reporter expanded
+          flutter build windows --release --no-pub
+          $dir = Resolve-Path build/windows/x64/runner/Release
+          Copy-Item "$env:RUNNER_TEMP/link-dist/S3-Link" $dir -Recurse
+          Copy-Item ../S3-使用说明.md $dir
+          $version = ((Get-Content pubspec.yaml | Select-String '^version: ') -split ' ')[1]
+          if ((Get-Item "$dir/NAVI-S3.exe").VersionInfo.ProductVersion -ne $version) { throw "Version mismatch" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-files
+          path: station_flutter/build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 7
