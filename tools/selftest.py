@@ -261,6 +261,9 @@ int simulate_motor(void) {
     for(int i=0;i<3;i++) { presses(5,1);presses(8,0); }
     CHECK(motor_debug());
     CHECK(motor_save(32)<0 && motor_cmd("start",30)<0 && guard_save(7100002)<0);
+    presses(5,1); presses(8,0); presses(80,1);
+    CHECK(!jogging && !target && !awake);
+    presses(45,0);
     presses(240,1); CHECK(jogging && target==50 && pulse==25000 && !backpulse);
     run=1; presses(1,1); CHECK(!target && brake_until && awake);
     fault=1; presses(1,1); CHECK(!pulse && !backpulse && !awake);

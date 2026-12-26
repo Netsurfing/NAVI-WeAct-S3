@@ -73,6 +73,7 @@ jobs:
           for file in "${packages[@]}"; do test -s "$file"; done
           sha256sum -c *.apk.sha256
           sha256sum "${packages[@]}" > "SHA256SUMS-$version.txt"
+          python ../tools/release_manifest.py "$version" "${packages[@]}"
           cat "SHA256SUMS-$version.txt" >> "$GITHUB_STEP_SUMMARY"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "$tag already exists. Published assets are immutable." >> "$GITHUB_STEP_SUMMARY"
@@ -80,5 +81,5 @@ jobs:
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || exit 0
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "NAVI S3 $tag" \
-            --notes-file ../docs/release.md "${packages[@]}" "SHA256SUMS-$version.txt"
+            --notes-file ../docs/release.md navi-release.json "${packages[@]}" "SHA256SUMS-$version.txt"
           gh release edit "$tag" --draft=false --latest

@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const stationVersion = '1.5.0';
+const stationVersion = '1.5.1';
 const repository = 'Netsurfing/NAVI-WeAct-S3';
 const _platform = MethodChannel('cn.navi.s3/update');
 
@@ -143,8 +143,17 @@ class Updates extends ChangeNotifier {
     message = '正在检查 GitHub 正式版…';
     _emit();
     try {
-      final response = await _get(
-          Uri.https('api.github.com', '/repos/$repository/releases/latest'));
+      HttpClientResponse response;
+      try {
+        response = await _get(Uri.https('github.com',
+            '/$repository/releases/latest/download/navi-release.json'));
+      } on IOException {
+        response = await _get(Uri.https(
+            'api.github.com', '/repos/$repository/releases/latest'));
+      } on TimeoutException {
+        response = await _get(Uri.https(
+            'api.github.com', '/repos/$repository/releases/latest'));
+      }
       final bytes = BytesBuilder();
       await for (final chunk in response.timeout(const Duration(seconds: 12))) {
         if (bytes.length + chunk.length > 1024 * 1024)

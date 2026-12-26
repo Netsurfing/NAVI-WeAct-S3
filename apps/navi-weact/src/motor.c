@@ -520,7 +520,11 @@ static void monitor(void *a, void *b, void *c)
 				consumed = true;
 				gap = 0;
 				if (debug) {
-					debug_action(0);
+					/* A held second/third click must never turn a
+					 * direction or exit gesture into a motor start. */
+					if (!clicks) {
+						debug_action(0);
+					}
 				} else {
 					radio_toggle();
 				}
