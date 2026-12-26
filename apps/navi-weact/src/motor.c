@@ -230,7 +230,7 @@ int guard_save(int packed)
 		return -EINVAL;
 	}
 	k_mutex_lock(&lock, K_FOREVER);
-	if (!ready || target || reserved || k_uptime_get() < inhibit_until ||
+	if (!ready || debug_mode || target || reserved || k_uptime_get() < inhibit_until ||
 	    gpio_pin_get_dt(&run) != 0) {
 		k_mutex_unlock(&lock);
 		return -EBUSY;

@@ -256,6 +256,21 @@ int simulate_motor(void) {
     supply(10); clock_ms+=41; tick(clock_ms); CHECK(!target && !awake);
     supply(100); CHECK(!motor_cmd("start",30));
     supply(10); voltage=6999; supply(1); CHECK(!target && !awake);
+
+    run=0; voltage=8100; presses(125,0);
+    for(int i=0;i<3;i++) { presses(5,1);presses(8,0); }
+    CHECK(motor_debug());
+    CHECK(motor_save(32)<0 && motor_cmd("start",30)<0 && guard_save(7100002)<0);
+    presses(240,1); CHECK(jogging && target==50 && pulse==25000 && !backpulse);
+    run=1; presses(1,1); CHECK(!target && brake_until && awake);
+    fault=1; presses(1,1); CHECK(!pulse && !backpulse && !awake);
+    fault=0;run=0;presses(170,1);CHECK(!target && !awake);
+    presses(10,0);presses(70,1);CHECK(jogging);
+    clock_ms+=41;tick(clock_ms);CHECK(!target && !awake);
+    presses(110,1);CHECK(!target && !awake);
+    presses(10,0);
+    for(int i=0;i<3;i++){presses(6,1); presses(9,0);}
+    CHECK(!motor_debug() && !target);
     return 0;
 }
 """
