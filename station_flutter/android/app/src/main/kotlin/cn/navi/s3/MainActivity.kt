@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
                 try {
                     val dir = File(cacheDir, "updates")
                     when (call.method) {
+                        "preferences" -> result.success(filesDir.absolutePath)
                         "directory" -> result.success(dir.absolutePath)
                         "install" -> {
                             val apk = File(dir, "station.apk")

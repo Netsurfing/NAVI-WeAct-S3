@@ -91,8 +91,116 @@ extension Panels on _ScreenState {
     ], pad: 16);
   }
 
+  Widget desktopPanel() {
+    final index = chartChannel;
+    final values = d.history
+        .map<double?>((r) => r['ina'] == 0 ? r[channels[index]] / 1000 : null)
+        .toList();
+    final valid = values.whereType<double>();
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 364, child: motor()),
+      gap(14),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        card([
+          IntrinsicHeight(
+              child: Row(children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i != 0) VerticalDivider(color: border, width: 24),
+              Expanded(
+                  child: InkWell(
+                      onTap: () => d.change(() => chartChannel = i),
+                      borderRadius: BorderRadius.circular(9),
+                      child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                txt(titles[i], size: 12, color: muted),
+                                gap(4),
+                                FittedBox(
+                                    child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.baseline,
+                                        textBaseline: TextBaseline.alphabetic,
+                                        children: [
+                                      txt(reading(i),
+                                          size: 25,
+                                          color: index == i ? blue : ink,
+                                          weight: FontWeight.w600),
+                                      gap(6),
+                                      txt(units[i], size: 13, color: muted),
+                                    ])),
+                              ])))),
+            ]
+          ]))
+        ], pad: 13),
+        gap(14),
+        card([
+          Row(children: [
+            Icon(Icons.show_chart_rounded, color: blue, size: 20),
+            gap(8),
+            txt('实时监测', size: 16, weight: FontWeight.bold),
+            gap(10),
+            tag('${valid.length} 次采样', blue),
+            const Spacer(),
+            for (var i = 0; i < 3; i++)
+              TextButton(
+                  onPressed: () => d.change(() => chartChannel = i),
+                  style: TextButton.styleFrom(
+                      backgroundColor:
+                          index == i ? blue.withValues(alpha: .12) : null,
+                      foregroundColor: index == i ? blue : muted,
+                      minimumSize: const Size(48, 32),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8))),
+                  child: Text(['电压', '电流', '功率'][i])),
+            IconButton(
+                tooltip: '展开曲线',
+                onPressed: () => d.change(() => d.page = 1),
+                icon: Icon(Icons.open_in_full_rounded, color: muted, size: 17)),
+          ]),
+          gap(8),
+          Container(
+              height:
+                  (MediaQuery.sizeOf(context).height - 715).clamp(82.0, 235.0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                  color: Color.lerp(panel, blue, .04),
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(9)),
+              child: CustomPaint(
+                  painter: Trace(values, colors[index], true),
+                  child: valid.isEmpty
+                      ? Center(child: txt('等待设备数据', color: muted))
+                      : null)),
+          gap(10),
+          Row(children: [
+            txt('最低  ${valid.isEmpty ? "—" : valid.reduce(math.min).toStringAsFixed(3)} ${units[index]}',
+                color: muted, size: 12),
+            gap(20),
+            txt('最高  ${valid.isEmpty ? "—" : valid.reduce(math.max).toStringAsFixed(3)} ${units[index]}',
+                color: muted, size: 12),
+            const Spacer(),
+            txt('最近 180 次读数', color: muted, size: 12),
+          ]),
+        ], pad: 14),
+        gap(14),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: sound()),
+          gap(14),
+          Expanded(child: sensor()),
+        ]),
+        gap(14),
+        wireless(),
+      ])),
+    ]);
+  }
+
   Widget dashboard() => LayoutBuilder(
         builder: (ctx, b) {
+          if (b.maxWidth >= 940) return desktopPanel();
           final narrow = b.maxWidth < 745;
           final right = Column(
             children: [sound(), gap(14), sensor(), gap(14), wireless()],
@@ -320,7 +428,7 @@ extension Panels on _ScreenState {
                 padding: const EdgeInsets.symmetric(horizontal: 3),
                 child: TextButton(
                   style: TextButton.styleFrom(
-                    backgroundColor: d.speed == n ? blue : fog,
+                    backgroundColor: d.speed == n ? actionColor : fog,
                     foregroundColor: d.speed == n ? Colors.white : muted,
                     minimumSize: const Size(0, 30),
                     padding: EdgeInsets.zero,
@@ -771,7 +879,7 @@ extension Panels on _ScreenState {
             gap(8),
             SelectableText(
               'SHA-256   ${d.image["hash"]}',
-              style: const TextStyle(color: muted, fontSize: 12),
+              style: TextStyle(color: muted, fontSize: 12),
             ),
           ],
           gap(24),
@@ -846,8 +954,10 @@ extension Panels on _ScreenState {
               spacing: 12,
               runSpacing: 10,
               children: [
-                tag('绿闪  待机', teal),
-                tag('蓝灯  热点开启', blue),
+                tag('绿闪  待机',
+                    dark ? const Color(0xff63e4b2) : const Color(0xff087b53)),
+                tag('蓝灯  热点开启',
+                    dark ? const Color(0xff82b2ff) : const Color(0xff2563dc)),
                 tag('橙灯  正转', orange),
                 tag('白灯  反转', muted),
                 tag('紫闪  写入', Colors.deepPurple),
@@ -888,7 +998,7 @@ class Gauge extends CustomPainter {
       ..color = border;
     canvas.drawArc(r, start, sweep, false, p);
     if (duty > 0) {
-      p.shader = const LinearGradient(colors: [blue, Color(0xff21bda6)])
+      p.shader = LinearGradient(colors: [blue, schemes[appearance.index].$4])
           .createShader(r);
       canvas.drawArc(r, start, sweep * duty / 100, false, p);
     }
@@ -912,7 +1022,7 @@ class Gauge extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(Gauge old) => duty != old.duty || target != old.target;
+  bool shouldRepaint(Gauge old) => true;
 }
 
 class Trace extends CustomPainter {
@@ -926,6 +1036,10 @@ class Trace extends CustomPainter {
       ..color = border
       ..strokeWidth = 1;
     if (grid) {
+      for (int i = 1; i < 12; i++) {
+        canvas.drawLine(Offset(size.width * i / 12, 0),
+            Offset(size.width * i / 12, size.height), p);
+      }
       for (int i = 0; i < 5; i++) {
         canvas.drawLine(
           Offset(0, size.height * i / 4),

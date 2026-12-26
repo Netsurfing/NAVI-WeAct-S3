@@ -36,7 +36,7 @@ jobs:
           plist=Payload/Runner.app/Info.plist
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = cn.navi.s3
           version=$(plutil -extract CFBundleShortVersionString raw "$plist")
-          lipo -verify_arch arm64 Payload/Runner.app/Runner
+          lipo Payload/Runner.app/Runner -verify_arch arm64
           ditto -c -k --keepParent Payload "dist/NAVI-S3-iOS-$version-unsigned.ipa"
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build and launch on iOS Simulator

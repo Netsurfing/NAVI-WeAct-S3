@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse, ImageFilter;
@@ -13,14 +14,8 @@ part 'update_panel.dart';
 
 part 'panels.dart';
 
-const ink = Color(0xff142f45),
-    muted = Color(0xff62728a),
-    blue = Color(0xff007f78),
-    teal = Color(0xff2174a3),
-    orange = Color(0xffcd6419),
-    red = Color(0xffd9354b),
-    border = Color(0xffe1e7f0),
-    fog = Color(0xfff3f6fb);
+part 'appearance.dart';
+
 const names = ['控制台', '实时曲线', '固件升级', '使用指南'];
 const icons = [
   Icons.space_dashboard_outlined,
@@ -30,48 +25,55 @@ const icons = [
 ];
 const channels = ['mv', 'ma', 'mw'],
     units = ['V', 'A', 'W'],
-    titles = ['母线电压', '总电流', '实时功率'],
-    colors = [blue, teal, orange];
-void main() => runApp(const Navi());
+    titles = ['母线电压', '总电流', '实时功率'];
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await appearance.load();
+  runApp(const Navi());
+}
 
 class Navi extends StatelessWidget {
   final Desk? model;
   const Navi({super.key, this.model});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'NAVI S3',
-        theme: ThemeData(
-          fontFamily: mobile ? null : 'Microsoft YaHei UI',
-          useMaterial3: true,
-          scaffoldBackgroundColor: fog,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: blue,
-            primary: blue,
-            surface: Colors.white,
-          ),
-          sliderTheme: const SliderThemeData(
-            trackHeight: 5,
-            thumbShape: RoundSliderThumbShape(enabledThumbRadius: 7),
-            overlayShape: RoundSliderOverlayShape(overlayRadius: 15),
-            inactiveTrackColor: border,
-          ),
-          inputDecorationTheme: InputDecorationTheme(
-            isDense: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          tooltipTheme: const TooltipThemeData(
-            waitDuration: Duration(milliseconds: 350),
-          ),
-        ),
-        home: Screen(model: model),
-      );
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: appearance,
+      builder: (_, child) => MaterialApp(
+            debugShowCheckedModeBanner: false,
+            title: 'NAVI S3',
+            theme: ThemeData(
+              fontFamily: mobile ? null : 'Microsoft YaHei UI',
+              useMaterial3: true,
+              scaffoldBackgroundColor: fog,
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: blue,
+                primary: blue,
+                brightness: dark ? Brightness.dark : Brightness.light,
+                surface: panel,
+              ),
+              sliderTheme: SliderThemeData(
+                trackHeight: 5,
+                thumbShape: RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: RoundSliderOverlayShape(overlayRadius: 15),
+                inactiveTrackColor: border,
+              ),
+              inputDecorationTheme: InputDecorationTheme(
+                isDense: true,
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              tooltipTheme: const TooltipThemeData(
+                waitDuration: Duration(milliseconds: 350),
+              ),
+            ),
+            home: Screen(model: model),
+          ));
 }
 
 Widget txt(
   String text, {
   double size = 13,
-  Color color = ink,
+  Color? color,
   FontWeight weight = FontWeight.w500,
   int? lines,
 }) =>
@@ -80,7 +82,7 @@ Widget txt(
       maxLines: lines,
       overflow: lines == null ? null : TextOverflow.ellipsis,
       style: TextStyle(
-        color: color,
+        color: color ?? ink,
         fontSize: size,
         fontWeight: weight,
         height: 1.42,
@@ -96,26 +98,12 @@ Widget tag(String s, Color c) => Container(
       ),
       child: txt(s, size: 11, color: c, weight: FontWeight.w600),
     );
-Widget card(List<Widget> body, {double pad = 19}) => ClipRRect(
-    borderRadius: BorderRadius.circular(15),
-    child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          padding: EdgeInsets.all(pad),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xe6ffffff), Color(0xadffffff)]),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: const Color(0xf5ffffff), width: 1.2),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: body,
-          ),
-        )));
+Widget card(List<Widget> body, {double pad = 17}) => frosted(Padding(
+    padding: EdgeInsets.all(pad),
+    child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: body)));
 Widget heading(IconData icon, String label, [Widget? end]) => Row(
       children: [
         Icon(icon, color: blue, size: 20),
@@ -128,7 +116,7 @@ Widget btn(
   String label,
   IconData icon,
   VoidCallback? action, {
-  Color color = blue,
+  Color? color,
   bool light = false,
 }) =>
     FilledButton.icon(
@@ -141,10 +129,12 @@ Widget btn(
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 40),
         padding: const EdgeInsets.symmetric(horizontal: 15),
-        backgroundColor: light ? color.withValues(alpha: .09) : color,
-        foregroundColor: light ? color : Colors.white,
-        disabledBackgroundColor: const Color(0xffedf1f7),
-        disabledForegroundColor: const Color(0xff8593aa),
+        backgroundColor: light
+            ? (color ?? blue).withValues(alpha: .1)
+            : (color == red ? const Color(0xffc33f37) : color ?? actionColor),
+        foregroundColor: light ? color ?? blue : Colors.white,
+        disabledBackgroundColor: border.withValues(alpha: .68),
+        disabledForegroundColor: muted.withValues(alpha: .74),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
@@ -159,6 +149,7 @@ class Screen extends StatefulWidget {
 class _ScreenState extends State<Screen> {
   late final Desk d;
   final updates = Updates();
+  int chartChannel = 0;
   late final AppLifecycleListener lifecycle;
   @override
   void initState() {
@@ -190,6 +181,15 @@ class _ScreenState extends State<Screen> {
   }
 
   bool key(KeyEvent e) {
+    if (e is KeyDownEvent &&
+        e.logicalKey == LogicalKeyboardKey.comma &&
+        HardwareKeyboard.instance.isControlPressed &&
+        !d.active &&
+        !d.locked &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      chooseAppearance();
+      return true;
+    }
     if (e is KeyDownEvent &&
         e.logicalKey == LogicalKeyboardKey.escape &&
         d.online &&
@@ -297,7 +297,7 @@ class _ScreenState extends State<Screen> {
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(9),
                   color: i == d.page
-                      ? const Color(0xff68e2ca)
+                      ? blue.withValues(alpha: .13)
                       : Colors.transparent,
                 ),
                 child: FittedBox(
@@ -308,12 +308,12 @@ class _ScreenState extends State<Screen> {
                       children: [
                         Icon(icons[i],
                             size: bottom ? 18 : 17,
-                            color: i == d.page ? ink : Colors.white70),
+                            color: i == d.page ? blue : muted),
                         gap(bottom ? 2 : 6),
                         txt(names[i],
                             size: bottom ? 11 : 13,
                             weight: FontWeight.w600,
-                            color: i == d.page ? ink : Colors.white),
+                            color: i == d.page ? blue : muted),
                       ],
                     )),
               ),
@@ -322,50 +322,50 @@ class _ScreenState extends State<Screen> {
       );
 
   Widget top(double width) {
-    final compact = width < 880;
+    final compact = width < 930;
     final hasUpdate = updates.available(d.state['version']);
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20, vertical: 8),
-      decoration: const BoxDecoration(
-          gradient: LinearGradient(colors: [
-        Color(0xf5102c45),
-        Color(0xf515354d),
-        Color(0xee12505c)
-      ])),
-      child: Row(children: [
-        const Icon(Icons.explore_outlined, color: Color(0xff68e2ca), size: 32),
-        gap(9),
-        Flexible(
-            child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: txt('NAVI S3',
-                    size: 20, color: Colors.white, weight: FontWeight.w800))),
-        if (width >= 490) ...[
-          gap(10),
-          txt('v$stationVersion', size: 12, color: const Color(0xffb0ced7))
-        ],
-        if (width >= 1050) ...[
-          gap(16),
-          txt('WeAct ESP32-S3-B', size: 12, color: Colors.white70)
-        ],
-        if (!compact) const Spacer(),
-        if (compact) gap(2),
-        if (!compact) SizedBox(width: 420, child: navigation(false)),
-        gap(8),
-        IconButton(
-            tooltip: '检查更新',
-            onPressed: d.active || d.locked ? null : showUpdates,
-            icon: Badge(
-                isLabelVisible: hasUpdate,
-                backgroundColor: const Color(0xffffb14a),
-                child: const Icon(Icons.cloud_download_outlined,
-                    color: Colors.white, size: 22))),
-        if (d.active || d.job == 'start') ...[
-          gap(4),
-          btn('停止', Icons.stop_rounded, () => d.stop(), color: red)
-        ],
-      ]),
-    );
+    return frosted(
+        Padding(
+          padding:
+              EdgeInsets.symmetric(horizontal: compact ? 8 : 18, vertical: 7),
+          child: Row(children: [
+            Icon(Icons.explore_outlined, color: blue, size: 31),
+            gap(8),
+            Flexible(
+                flex: 2,
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: txt('NAVI S3', size: 21, weight: FontWeight.w800))),
+            if (width >= 520) ...[
+              gap(10),
+              txt('v$stationVersion', size: 12, color: muted)
+            ],
+            if (width >= 1120) ...[
+              gap(12),
+              txt('WeAct ESP32-S3-B', size: 12, color: muted)
+            ],
+            const Spacer(),
+            if (!compact) SizedBox(width: 400, child: navigation(false)),
+            if (!compact) gap(12),
+            IconButton(
+                tooltip: '外观',
+                onPressed: d.active || d.locked ? null : chooseAppearance,
+                icon: Icon(Icons.palette_outlined, color: blue, size: 22)),
+            IconButton(
+                tooltip: '检查更新',
+                onPressed: d.active || d.locked ? null : showUpdates,
+                icon: Badge(
+                    isLabelVisible: hasUpdate,
+                    backgroundColor: orange,
+                    child: Icon(Icons.cloud_download_outlined,
+                        color: ink, size: 22))),
+            if (d.active || d.job == 'start') ...[
+              gap(4),
+              btn('停止', Icons.stop_rounded, () => d.stop(), color: red)
+            ],
+          ]),
+        ),
+        bar: true);
   }
 
   Widget header() => Wrap(
@@ -390,7 +390,7 @@ class _ScreenState extends State<Screen> {
                 height: 41,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: fog,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: border),
                 ),
@@ -449,21 +449,12 @@ class _ScreenState extends State<Screen> {
       );
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([d, updates]),
+        listenable: Listenable.merge([d, updates, appearance]),
         builder: (context, _) => Scaffold(
-          body: DecoratedBox(
-            decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                  Color(0xffb8e5df),
-                  Color(0xffedf4f9),
-                  Color(0xffd3e5f4),
-                  Color(0xffc9e9e5)
-                ])),
+          body: CustomPaint(
+            painter: SilkBackground(),
             child: SafeArea(child: LayoutBuilder(builder: (context, box) {
-              final compact = box.maxWidth < 880;
+              final compact = box.maxWidth < 930;
               return Column(children: [
                 top(box.maxWidth),
                 Expanded(
@@ -486,7 +477,7 @@ class _ScreenState extends State<Screen> {
                       ]),
                 )),
                 Container(
-                    color: const Color(0xadffffff),
+                    color: nav,
                     padding: EdgeInsets.symmetric(
                         horizontal: compact ? 12 : 20, vertical: 8),
                     child: Row(children: [
@@ -507,7 +498,7 @@ class _ScreenState extends State<Screen> {
                     ])),
                 if (compact)
                   Container(
-                      color: ink,
+                      color: nav,
                       padding: const EdgeInsets.all(5),
                       child: navigation(true)),
               ]);

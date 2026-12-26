@@ -117,6 +117,7 @@ jobs:
         run: |
           python tools/package_firmware.py unsigned python firmware/navi-weact-public.pem
           (cd firmware && sha256sum -c SHA256SUMS)
+          python tools/selftest.py
           mkdir dist
           cp firmware/navi-weact-{first-install,update}-"$FW_VERSION".bin dist/
           cmp unsigned/navi-weact/zephyr/zephyr.signed.bin "dist/navi-weact-update-$FW_VERSION.bin"

@@ -49,6 +49,31 @@ class Mock extends Link {
 }
 
 void main() {
+  testWidgets('appearance changes retain the current device session', (t) async {
+    t.view.physicalSize = const Size(1200, 865);
+    t.view.devicePixelRatio = 1;
+    final mock = Mock();
+    final d = Desk(client:mock);
+    await t.pumpWidget(Navi(model:d));
+    await d.request('connect','Wi-Fi');
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('外观'));
+    await t.pumpAndSettle();
+    expect(find.text('72%'), findsOneWidget);
+    await t.tap(find.text('鸢尾紫'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('深色模式'));
+    await t.pumpAndSettle();
+    expect(appearance.dark, isTrue);
+    expect(appearance.index,2);
+    await t.tap(find.text('恢复默认'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('完成'));
+    await t.pumpAndSettle();
+    expect(appearance.dark,isFalse);
+    expect(mock.calls,['connect']);
+    expect(d.online, isTrue);
+  });
   test('custom passphrase validation', () {
     for (final valid in ['12345678', 'Navi Test! 2026', '~' * 63]) {
       expect(passphraseIssue(valid), isNull, reason: valid);
