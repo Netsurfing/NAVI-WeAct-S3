@@ -25,6 +25,11 @@ def motor_simulation():
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#define LOG_INF(...) ((void)0)
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#ifndef ENODATA
+#define ENODATA 61
+#endif
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define DIV_ROUND_CLOSEST(n,d) (((n)<0?(n)-(d)/2:(n)+(d)/2)/(d))
 #define k_mutex_lock(a,b) ((void)0)

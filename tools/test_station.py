@@ -36,6 +36,23 @@ class TestBench(unittest.TestCase):
                 bridge.handle('led', arg)
         self.assertEqual(calls, ['led 0,0', 'led 36001,100', 'led test', 'led off'])
 
+    def test_usb_replay(self):
+        from types import SimpleNamespace
+        from s3_bridge import Bridge
+        calls = []
+        bridge = Bridge()
+        bridge.link = SimpleNamespace(usb=True, legacy=False,
+                                      ask=lambda cmd: calls.append(cmd) or station.decode(FRAME))
+        for op in ('replay', 'renew'):
+            bridge.handle(op)
+            with self.assertRaises(ValueError):
+                bridge.handle(op, '100')
+        bridge.link.usb = None
+        for op in ('replay', 'renew'):
+            with self.assertRaises(ValueError):
+                bridge.handle(op)
+        self.assertEqual(calls, ['replay', 'renew'])
+
     def test_motor_controls(self):
         from types import SimpleNamespace
         from s3_bridge import Bridge

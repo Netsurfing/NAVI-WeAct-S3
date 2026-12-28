@@ -286,6 +286,8 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 		}
 	} else if (!strcmp(op, "stop")) {
 		rc = motor_cmd(op, 0);
+	} else if ((!strcmp(op, "replay") || !strcmp(op, "renew")) && !wifi && !*arg) {
+		rc = motor_cmd(op, 0);
 	} else if (!strcmp(op, "tone")) {
 		rc = debug_audio(-1);
 	} else if (!strcmp(op, "radio")) {
@@ -379,7 +381,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 SHELL_CMD_ARG_REGISTER(s3, NULL,
-		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/stop/tone/volume/shunt/pair/pairhex/radio on|off",
+		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/pair/pairhex/radio on|off",
 		       command, 2, 1);
 
 static void server(void *a, void *b, void *c)

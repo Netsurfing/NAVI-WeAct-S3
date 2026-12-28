@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "motor.h"
 #include "control.h"
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(navi_motor, LOG_LEVEL_INF);
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
 #include <string.h>
@@ -131,6 +133,39 @@ void motor_image_guard(void)
 }
 atomic_t updating, feedback;
 
+/* All trace access is serialized by lock. Absolute end offsets avoid
+ * accumulating monitor jitter. A partial trace is never eligible. */
+static struct segment {
+	uint32_t end_ms;
+	uint8_t setpoint, duty;
+} trace[512];
+static int count, cursor;
+static bool recording, valid_trace, trace_dir, playing, prior_dir;
+static int64_t origin;
+
+static void capture(int64_t now)
+{
+	if (!recording) {
+		return;
+	}
+	int64_t elapsed = now - origin;
+	if (elapsed > UINT32_MAX) {
+		recording = false;
+		return;
+	}
+	uint32_t start = count ? trace[count - 1].end_ms : 0;
+	if (elapsed == start) {
+		return;
+	}
+	if (count && trace[count - 1].setpoint == target && trace[count - 1].duty == actual) {
+		trace[count - 1].end_ms = elapsed;
+	} else if (count < (int)ARRAY_SIZE(trace)) {
+		trace[count++] = (struct segment){elapsed, target, actual};
+	} else {
+		recording = false;
+	}
+}
+
 static void stop_locked(int error)
 {
 	disarm();
@@ -141,14 +176,32 @@ static void stop_locked(int error)
 	if (target) {
 		coast_until = k_uptime_get() + 800;
 	}
-	target = actual = 0;
 	int sleep_error = gpio_pin_set_dt(&awake, 0);
+	int64_t stopped = k_uptime_get();
+	capture(stopped);
 	int pwm_error = pwm_set_pulse_dt(&drive, 0);
 	int back_error = pwm_set_pulse_dt(&back, 0);
 	if (sleep_error || pwm_error || back_error) {
 		ready = false;
 		error = -EIO;
 	}
+	if (playing) {
+		reverse = prior_dir;
+		playing = false;
+		LOG_INF("Replay stopped after %u ms, error=%d", (uint32_t)(stopped - origin), error);
+	} else if (target) {
+		valid_trace = false;
+		for (int i = 0; recording && !error && i < count; i++) {
+			if (trace[i].duty) {
+				valid_trace = true;
+				break;
+			}
+		}
+		LOG_INF("Run dir=%d duration=%u ms segments=%d usable=%d", trace_dir,
+			(uint32_t)(stopped - origin), count, valid_trace);
+		recording = false;
+	}
+	target = actual = 0;
 	if (error) {
 		failed = error;
 	}
@@ -280,7 +333,10 @@ static void output_locked(int next)
 					       drive.period * next / 100)) {
 		stop_locked(-EIO);
 	} else {
-		actual = next;
+		if (actual != next) {
+			capture(k_uptime_get());
+			actual = next;
+		}
 	}
 }
 
@@ -297,6 +353,21 @@ static void brake_locked(int64_t now)
 		return;
 	}
 	brake_until = now + 300;
+}
+
+static void replay_tick(int64_t now)
+{
+	uint32_t total = trace[count - 1].end_ms;
+	int64_t elapsed = now - origin;
+	while (cursor && elapsed >= total - trace[cursor - 1].end_ms) {
+		cursor--;
+	}
+	if (elapsed >= total) {
+		stop_locked(0);
+		return;
+	}
+	target = trace[cursor].setpoint;
+	output_locked(trace[cursor].duty);
 }
 
 static void tick(int64_t now)
@@ -320,11 +391,19 @@ static void tick(int64_t now)
 		stop_locked(-EIO);
 	} else if (jogging && (!pressed || gpio_pin_get_dt(&run) != 0)) {
 		brake_locked(now);
+	} else if (playing && (pressed || now >= deadline)) {
+		stop_locked(pressed ? -ECANCELED : -ETIMEDOUT);
 	} else if (!jogging && (pressed || (physical ? gpio_pin_get_dt(&run) != 1 : now >= deadline))) {
 		stop_locked(0);
 	} else if (!fresh(now)) {
 		stop_locked(-ETIMEDOUT);
 		last_sample = -1;
+	} else if (playing) {
+		if (gpio_pin_get_dt(&run) != 0) {
+			stop_locked(-ECANCELED);
+		} else {
+			replay_tick(now);
+		}
 	} else if (actual > target) {
 		output_locked(target);
 	}
@@ -354,10 +433,16 @@ void motor_sample(int mv, int error)
 		int reserve = mv - limit_mv;
 		int next = actual;
 		if (reserve < 80 || (drop > 25 && reserve < 2 * drop + 80)) {
+			/* Never compensate or boost a replay after a protective cut. */
+			if (playing) {
+				stop_locked(-ERANGE);
+				k_mutex_unlock(&lock);
+				return;
+			}
 			int cut = reserve < 40 || drop > 100 ? 5 : 1;
 			next = actual > cut ? actual - cut : 0;
 			next_step = now + 120;
-		} else if (reserve > 120 && now >= next_step && actual < target) {
+		} else if (!playing && reserve > 120 && now >= next_step && actual < target) {
 			next++;
 			next_step = now + (reserve > 250 ? 20 : 100);
 		}
@@ -374,6 +459,13 @@ static int start_locked(int value, int64_t now, bool local)
 		stop_locked(-EIO);
 		return -EIO;
 	}
+	if (!playing) {
+		count = 0;
+		valid_trace = false;
+		trace_dir = reverse;
+		recording = true;
+	}
+	origin = k_uptime_get();
 	physical = local;
 	failed = 0;
 	next_step = now + 20;
@@ -412,7 +504,9 @@ int motor_cmd(const char *op, int value)
 	int rc = 0;
 	k_mutex_lock(&lock, K_FOREVER);
 	int64_t now = k_uptime_get();
-	tick(now);
+	if (strcmp(op, "stop")) {
+		tick(now);
+	}
 	if (!strcmp(op, "stop")) {
 		if (jogging) {
 			brake_locked(now);
@@ -422,6 +516,32 @@ int motor_cmd(const char *op, int value)
 		atomic_set(&key_consumed, 1);
 	} else if (debug_mode || !ready || reserved || now < inhibit_until || gpio_pin_get_dt(&key) != 0) {
 		rc = -EBUSY;
+	} else if (!strcmp(op, "replay")) {
+		if (target || brake_until || now < coast_until || gpio_pin_get_dt(&run) != 0) {
+			rc = -EBUSY;
+		} else if (!valid_trace) {
+			rc = -ENODATA;
+		} else if (!qualified(now) || last_mv - limit_mv <= 120) {
+			rc = -EAGAIN;
+		} else {
+			prior_dir = reverse;
+			reverse = !trace_dir;
+			playing = true;
+			cursor = count - 1;
+			rc = start_locked(trace[cursor].setpoint, now, false);
+			if (!rc) {
+				replay_tick(origin);
+				rc = failed;
+				LOG_INF("Replay dir=%d duration=%u ms segments=%d rc=%d",
+					reverse, trace[count - 1].end_ms, count, rc);
+			}
+		}
+	} else if (!strcmp(op, "renew")) {
+		if (playing) {
+			deadline = now + 1500;
+		} else {
+			rc = -EACCES;
+		}
 	} else if (!strcmp(op, "dir")) {
 		if (target || gpio_pin_get_dt(&run) != 0 || value < 0 || value > 2) {
 			rc = -EBUSY;
@@ -435,7 +555,8 @@ int motor_cmd(const char *op, int value)
 		rc = gpio_pin_get_dt(&run) || now < coast_until ? -EBUSY :
 		     !qualified(now) ? -EAGAIN :
 		     start_locked(value, now, false);
-	} else if (!strcmp(op, "keep") && target && !physical) {
+	} else if (!strcmp(op, "keep") && target && !physical && !playing) {
+		capture(now);
 		target = value;
 		deadline = now + 1500;
 	} else {

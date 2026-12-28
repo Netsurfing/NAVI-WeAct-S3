@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'android_link.dart';
 import 'link.dart';
+import 'updates.dart' show newer;
 
 export 'link.dart' show Json, Link;
 
@@ -49,9 +50,17 @@ class Desk extends ChangeNotifier {
   final List<Json> history = [];
   bool online = false, legacy = false, driving = false, failed = false;
   int speed = 15, volume = 50, progress = 0, page = 0;
-  bool get active => driving || (state['target'] ?? 0) > 0;
+  bool replaying = false;
+  bool get supportsReplay =>
+      online && !legacy && !mobile && port != 'Wi-Fi' &&
+      (state['version'] == '1.1.1' ||
+          newer(state['version'] as String? ?? '', '1.1.1') ||
+          state['version'] == '1.1.1+0');
+  bool get canReplay => supportsReplay && ready && !active &&
+      state['debug'] != true && state['guard'] == 4 && urgent.isEmpty;
+  bool get active => replaying || driving || (state['target'] ?? 0) > 0;
   bool get ready => online && !legacy && !locked;
-  bool get locked => job.isNotEmpty && !['status', 'keep'].contains(job);
+  bool get locked => job.isNotEmpty && !['status', 'keep', 'renew'].contains(job);
   bool get upgrading => ['test', 'confirm', 'info'].contains(job);
   Timer? timer;
   String urgent = '';
@@ -69,7 +78,7 @@ class Desk extends ChangeNotifier {
   }
 
   void clear() {
-    online = legacy = driving = false;
+    online = legacy = driving = replaying = false;
     state = {};
     urgent = '';
     history.clear();
@@ -77,7 +86,7 @@ class Desk extends ChangeNotifier {
 
   void stop({bool disconnect = false}) {
     cancelEpoch++;
-    driving = false;
+    driving = replaying = false;
     if (!online || upgrading) return;
     if (urgent != 'close') urgent = disconnect ? 'close' : 'stop';
     if (job.isEmpty) {
@@ -91,7 +100,8 @@ class Desk extends ChangeNotifier {
     request('ports');
     timer = Timer.periodic(const Duration(milliseconds: 320), (_) {
       if (ready && job.isEmpty)
-        request(driving ? 'keep' : 'status', driving ? '$speed' : '');
+        request(replaying ? 'renew' : driving ? 'keep' : 'status',
+            driving ? '$speed' : '');
     });
   }
 
@@ -103,7 +113,7 @@ class Desk extends ChangeNotifier {
     if (dead || locked) return null;
     final epoch = cancelEpoch;
     if (job.isNotEmpty) {
-      if (['keep', 'status'].contains(op)) return null;
+      if (['keep', 'status', 'renew'].contains(op)) return null;
       while (job.isNotEmpty && !dead) {
         await Future<void>.delayed(const Duration(milliseconds: 15));
       }
@@ -130,6 +140,9 @@ class Desk extends ChangeNotifier {
         active) return null;
     if (op == 'led' && (!ready || !state.containsKey('led_ticks') ||
         (arg != 'off' && (active || state['debug'] == true)))) return null;
+    if (op == 'replay' && !canReplay) return null;
+    if (op == 'renew' && !replaying) return null;
+    if (replaying && !['renew', 'stop', 'close'].contains(op)) return null;
     if (op == 'start' && !ready) return null;
     if (op == 'stop' || op == 'close') urgent = '';
     job = op;
@@ -179,6 +192,8 @@ class Desk extends ChangeNotifier {
         );
       } else {
         if (op == 'connect') {
+          if (!ports.contains(arg)) ports = [arg, ...ports];
+          port = arg;
           online = true;
           legacy = result['legacy'] == true;
           if (legacy) {
@@ -192,7 +207,24 @@ class Desk extends ChangeNotifier {
         if (op == 'connect') volume = state['volume'];
         history.add({...state, 'time': DateTime.now()});
         if (history.length > 180) history.removeAt(0);
-        if (state['rc'] != 0) {
+        if (op == 'replay' || op == 'renew') {
+          final running = state['target'] > 0;
+          replaying = running && state['rc'] == 0 &&
+              epoch == cancelEpoch && urgent.isEmpty;
+          if (replaying) {
+            info('原样反转中 · 设定 ${state["target"]}% · 按 Esc 或 KEY 停止');
+          } else if (urgent.isEmpty) {
+            if (op == 'renew' && running) stop();
+            if (state['fault'] != 0) {
+              info('反转保护停机 (${state["fault"]})', error: true);
+            } else if (op == 'renew' && !running) {
+              info('原样反转已停止');
+            } else {
+              info('无法反转 (${state["rc"]})，请确认有有效记录、已停车 800 ms 且电压就绪',
+                  error: true);
+            }
+          }
+        } else if (state['rc'] != 0) {
           driving = false;
           info(
             (op == 'radio' || op == 'pair')
@@ -243,6 +275,9 @@ class Desk extends ChangeNotifier {
         return result['key'];
       }
     } catch (e) {
+      if (replaying || op == 'replay' || op == 'renew') {
+        link.dispose(); // Closing the bridge requests stop. Firmware also times out.
+      }
       clear();
       info('操作失败，请检查连接或文件。$e', error: true);
     } finally {

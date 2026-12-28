@@ -7,6 +7,8 @@ import 'package:navi_s3/desk.dart';
 class Mock extends Link {
   final calls = <String>[];
   final args = <String>[];
+  String version = '1.1.0';
+  bool completed = false, disconnected = false;
   int wifi = 0, direction = 0;
   @override
   Future<Json> call(
@@ -16,21 +18,23 @@ class Mock extends Link {
     Uint8List? bytes,
   }) async {
     calls.add(op);
+    if (disconnected && op == 'renew') throw Exception('USB disconnected');
     args.add(arg);
     if (op == 'ports')
       return {
         'ports': ['COM19'],
       };
     if (op == 'dir') direction = int.parse(arg);
-    final on = ['keep', 'start'].contains(op);
+    final on = ['keep', 'start', 'replay'].contains(op) ||
+        (op == 'renew' && !completed);
     if (op == 'radio') wifi = arg == 'on' ? 1 : 0;
     return {
       'state': <String, dynamic>{
-        'version': '1.1.0',
+        'version': version,
         'led_ticks': 10, 'led_brightness': 50, 'led_on': 1, 'led_error': 0,
         'guard': 4, 'limit_mv': 7000, 'stable_ms': 2000, 'elapsed_ms': 2000,
         'dir': direction, 'default_dir': 0, 'physical': 0, 'preset': 25,
-        'rc': 0,
+        'rc': op == 'renew' && completed ? -13 : 0,
         'duty': on ? 13 : 0,
         'target': on ? 15 : 0,
         'fault': 0,
@@ -50,6 +54,60 @@ class Mock extends Link {
 }
 
 void main() {
+  testWidgets('USB replay requires consent, renews and stops with Esc', (t) async {
+    t.view.physicalSize = const Size(1200, 900);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    d.begin();
+    await t.pumpAndSettle();
+    await d.request('connect', 'COM19');
+    await t.pumpAndSettle();
+    expect(find.text('原样反转'), findsNothing);
+    await d.request('replay');
+    expect(link.calls, isNot(contains('replay')));
+    link.version = '1.1.1';
+    await t.pump(const Duration(milliseconds: 350));
+    await t.pump();
+    final button = find.text('原样反转');
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(link.calls, isNot(contains('replay')));
+    await t.tap(find.text('确认反转'));
+    await t.pumpAndSettle();
+    expect(d.replaying, true);
+    expect(t.widget<Slider>(find.byType(Slider).first).onChanged, isNull);
+    for (final op in ['dir', 'keep', 'start', 'replay']) {
+      await d.request(op, '1');
+    }
+    await t.pump(const Duration(milliseconds: 350));
+    expect(link.calls.last, 'renew');
+    expect(link.calls.where((op) => op == 'replay'), hasLength(1));
+    expect(link.calls.where(['start','dir','keep'].contains), isEmpty);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(link.calls, contains('stop'));
+    expect(d.replaying, false);
+    d.timer?.cancel();
+    await d.request('replay');
+    link.completed = true;
+    await d.request('renew');
+    expect(d.active, false);
+    expect(d.failed, false);
+    link.completed = false;
+    await d.request('replay');
+    link.disconnected = true;
+    await d.request('renew');
+    expect(d.online, false);
+    expect(d.active, false);
+    expect(d.failed, true);
+    await d.request('connect', 'Wi-Fi');
+    expect(d.supportsReplay, false);
+    await t.pumpAndSettle();
+  });
+
   testWidgets('place LED time, brightness, latch, test and off', (t) async {
     t.view.physicalSize = const Size(360, 790);
     t.view.devicePixelRatio = 1;

@@ -389,7 +389,7 @@ extension Panels on _ScreenState {
               duty ?? 0,
               debug
                   ? 50
-                  : local
+                  : local || d.replaying
                       ? d.state['target'] as int
                       : d.speed),
           child: Center(
@@ -420,7 +420,8 @@ extension Panels on _ScreenState {
         value: d.speed.toDouble(),
         min: 1,
         max: 100,
-        onChanged: (v) => d.change(() => d.speed = v.round()),
+        onChanged: d.replaying || d.job == 'replay'
+            ? null : (v) => d.change(() => d.speed = v.round()),
       ),
       Row(
         children: [
@@ -438,7 +439,8 @@ extension Panels on _ScreenState {
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  onPressed: () => d.change(() => d.speed = n),
+                  onPressed: d.replaying || d.job == 'replay'
+                      ? null : () => d.change(() => d.speed = n),
                   child: Text('$n%', style: const TextStyle(fontSize: 12)),
                 ),
               ),
@@ -480,6 +482,28 @@ extension Panels on _ScreenState {
           ),
         ],
       ),
+      if (d.supportsReplay) ...[
+        gap(10),
+        btn(
+          d.replaying ? '原样反转中' : '原样反转',
+          Icons.replay_rounded,
+          d.canReplay
+              ? () async {
+                  final epoch = d.cancelEpoch;
+                  final port = d.port;
+                  if (await confirm(
+                        '确认原样反转',
+                        '请架空车轮。将按上一程相反方向倒序回放 PWM，可能立即以高占空比启动。到时自动停车，可按 Esc 或 KEY 停止。',
+                        '确认反转',
+                      ) &&
+                      !d.dead && epoch == d.cancelEpoch &&
+                      port == d.port && d.canReplay) {
+                    d.request('replay');
+                  }
+                }
+              : null,
+        ),
+      ],
       gap(14),
       txt(
         debug

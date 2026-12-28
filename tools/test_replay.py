@@ -1,0 +1,129 @@
+"""Host-only test. Run in an MSVC x64 developer prompt. No device access."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+src = Path(__file__).resolve().parents[1] / 'apps/navi-weact/src'
+motor = (src / 'motor.c').read_text(encoding='utf8')
+link = (src / 'link.c').read_text(encoding='utf8')
+stubs = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#ifndef ENODATA
+#define ENODATA 61
+#endif
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof(a[0]))
+#define MIN(a,b) ((a)<(b)?(a):(b))
+#define LOG_INF(...) ((void)0)
+#define atomic_t int
+#define atomic_set(a,b) (*(a)=(b))
+#define k_mutex_lock(...)
+#define k_mutex_unlock(...)
+#define store_drive(x) 0
+#define write_guard(x) 0
+static int64_t fake_ms;
+#define k_uptime_get() fake_ms
+static int run, key, awake, fault;
+#define gpio_pin_get_dt(x) (*(x))
+#define gpio_pin_set_dt(x,v) (*(x)=(v),0)
+struct pwm {int period, pulse;} drive={100},back={100};
+static int pwm_set_pulse_dt(struct pwm *p,int v){p->pulse=v;return 0;}
+extern int updating;
+#define debug_audio(x) 0
+#define admin_allowed() false
+#define radio_active() false
+#define radio_command(x) 0
+#define PSK_MAX_LEN 64
+#define password_write(...) 0
+#define atomic_clear(...) 0
+#define passphrase_decode(...) -1
+#define sys_rand32_get() 1
+#define ina_shunt(x) 0
+#define place_led_command(x) 0
+struct reading {int mv,ma,mw,alert,shunt,error;};
+static struct reading ina_reading(void){return (struct reading){0};}
+#define place_led_status(t,p,o) (*(t)=*(p)=*(o)=0)
+#define APP_VERSION_STRING "1.1.1"
+#define snprintk snprintf
+#define atomic_get(x) 0
+struct shell {int unused;};
+#define shell_print(...) ((void)0)
+"""
+tests = r"""
+static int usb(char *op,char *arg){
+    char *args[]={"s3",op,arg};
+    return command(NULL,*arg?3:2,args);
+}
+static void advance(int n){while(n--){fake_ms++;motor_sample(4000,0);}}
+int main(void){
+    ready=true;
+    configure_guard(3000001);
+    advance(120);
+    assert(usb("replay","")==-ENODATA);
+    assert(!usb("start","2"));
+    advance(60);
+    assert(drive.pulse==2);
+    assert(!usb("keep","3"));
+    advance(20);
+    assert(!usb("stop",""));
+    assert(valid_trace && count==5 && trace[4].end_ms==80);
+    assert(usb("replay","")==-EBUSY);
+    advance(800);
+    char out[256];
+    assert(dispatch("replay","",true,out,sizeof out)<0);
+    assert(usb("replay","1")<0);
+    assert(!usb("replay",""));
+    assert(back.pulse==3 && !drive.pulse && target==3);
+    assert(usb("keep","99")<0 && usb("replay","")<0);
+    assert(!usb("renew",""));
+    advance(18);assert(back.pulse==3);
+    advance(1);assert(back.pulse==2 && target==3);
+    advance(1);assert(back.pulse==2 && target==2);
+    advance(20);assert(back.pulse==1);
+    advance(20);assert(!back.pulse && playing);
+    advance(20);assert(!awake && !playing && !reverse && valid_trace);
+    advance(800);assert(!usb("replay",""));
+    assert(!usb("stop","") && !awake && valid_trace);
+    advance(800);assert(!usb("replay",""));
+    motor_sample(3050,0);assert(!awake && failed==-ERANGE && valid_trace);
+    advance(800);assert(!usb("replay",""));
+    key=1;advance(1);key=0;assert(!awake && failed==-ECANCELED);
+    advance(800);assert(!usb("dir","1"));assert(!usb("start","5"));
+    advance(1000);assert(!usb("keep","5"));advance(1000);
+    assert(!usb("stop",""));advance(800);
+    assert(!usb("replay","") && drive.pulse==5);
+    advance(1500);assert(!awake && failed==-ETIMEDOUT && reverse);
+    advance(800);assert(!usb("replay",""));advance(1100);
+    assert(!usb("renew",""));advance(900);assert(!awake && !failed);
+    advance(800);assert(!usb("start","3"));
+    for(int i=0;i<520;i++){advance(1);assert(!usb("keep",i%2?"3":"4"));}
+    assert(!usb("stop",""));advance(800);assert(usb("replay","")==-ENODATA);
+    saved_speed=10;run=0;
+    for(int i=0;i<4;i++)poll_run(0);
+    run=1;for(int i=0;i<4;i++)poll_run(0);
+    assert(physical && target==10);advance(80);
+    run=0;advance(1);assert(valid_trace && !awake);
+    advance(800);assert(!usb("replay",""));fault=1;advance(1);
+    assert(!awake && failed==-EIO);fault=0;advance(800);
+    assert(!usb("replay",""));fake_ms+=41;tick(fake_ms);
+    assert(!awake && failed==-ETIMEDOUT);advance(800);
+    debug_mode=true;key=1;jogging=start_locked(50,fake_ms,false)==0;
+    advance(70);key=0;advance(1);assert(brake_until && valid_trace);
+    advance(300);assert(!awake && !brake_until);
+    debug_mode=false;advance(500);assert(!usb("replay",""));
+    advance(71);assert(!awake && !playing);
+    puts("PASS: USB dispatch, PWM timeline, guards, renew, timeout, overflow");
+}
+"""
+code = (stubs + motor[motor.index('static bool ready'):motor.index('/* KEY gestures')]
+        + link[link.index('static uint32_t challenge;'):link.index('SHELL_CMD_ARG_REGISTER(s3')]
+        + tests)
+with tempfile.TemporaryDirectory() as folder:
+    Path(folder, 'test.c').write_text(code, encoding='utf8')
+    subprocess.run(['cl', '/nologo', '/std:c11', '/utf-8', 'test.c'], cwd=folder, check=True)
+    subprocess.run([str(Path(folder, 'test.exe'))], cwd=folder, check=True)

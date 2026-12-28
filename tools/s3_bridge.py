@@ -78,6 +78,8 @@ class Bridge:
             key = arg
         elif op == 'radio' and ((self.link.usb and arg in ('on', 'off')) or (remote and arg == 'off')):
             cmd = 'radio ' + arg
+        elif op in ('replay', 'renew') and self.link.usb and not arg:
+            cmd = op
         elif op in ('status', 'stop', 'tone'):
             cmd = op
         elif op == 'led' and (arg in ('test', 'off') or (
