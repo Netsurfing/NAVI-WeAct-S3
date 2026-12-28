@@ -27,11 +27,8 @@ jobs:
   windows:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/windows.yml
-  ios:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/ios.yml
   publish:
-    needs: [firmware, android, windows, ios]
+    needs: [firmware, android, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -53,7 +50,7 @@ jobs:
         with:
           name: windows-files
           path: windows
-      - name: Validate all six packages and publish a new version once
+      - name: Validate all four packages and publish a new version once
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,9 +64,8 @@ jobs:
           (cd windows && zip -q -r "../dist/NAVI-S3-Flutter-$version-Windows-x64.zip" .)
           cd dist
           packages=("NAVI-S3-Flutter-$version-Windows-x64.zip" "NAVI-S3-Android-$version-arm64.apk"
-            "NAVI-S3-iOS-$version-unsigned.ipa" "NAVI-S3-iOS-$version-simulator.zip"
             navi-weact-update-*.bin navi-weact-first-install-*.bin)
-          test "${#packages[@]}" = 6
+          test "${#packages[@]}" = 4
           for file in "${packages[@]}"; do test -s "$file"; done
           sha256sum -c *.apk.sha256
           sha256sum "${packages[@]}" > "SHA256SUMS-$version.txt"

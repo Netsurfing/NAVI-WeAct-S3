@@ -7,8 +7,16 @@ import sys
 from urllib.parse import quote
 
 version, *names = sys.argv[1:]
-if not re.fullmatch(r"\d+\.\d+\.\d+", version) or len(set(names)) != 6:
-    raise ValueError("Expected a station version and six packages")
+if not re.fullmatch(r"\d+\.\d+\.\d+", version) or len(names) != 4 or len(set(names)) != 4:
+    raise ValueError("Expected a station version and four packages")
+expected = {f"NAVI-S3-Flutter-{version}-Windows-x64.zip",
+            f"NAVI-S3-Android-{version}-arm64.apk"}
+firmware = [re.fullmatch(r"navi-weact-update-(\d+\.\d+\.\d+)\.bin", n) for n in names]
+versions = [m[1] for m in firmware if m]
+if len(versions) != 1 or set(names) != expected | {
+    f"navi-weact-{kind}-{versions[0]}.bin" for kind in ("update", "first-install")
+}:
+    raise ValueError("Expected Windows, Android and matching WeAct update and first-install images")
 base = f"https://github.com/Netsurfing/NAVI-WeAct-S3/releases/download/v{version}/"
 assets = []
 for name in names:
