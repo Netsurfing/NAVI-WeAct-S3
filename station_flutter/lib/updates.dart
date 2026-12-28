@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const stationVersion = '1.6.0';
+const stationVersion = '1.6.1';
 const repository = 'Netsurfing/NAVI-WeAct-S3';
 const _platform = MethodChannel('cn.navi.s3/update');
 
@@ -56,7 +56,7 @@ class Release {
     Asset? app, firmware;
     for (final item in data['assets'] as List) {
       final name = item['name'] as String;
-      final fw = RegExp(r'^navi-weact-update-(\d+\.\d+\.\d+\+\d+)\.bin$')
+      final fw = RegExp(r'^navi-weact-update-(\d+\.\d+\.\d+(?:\+\d+)?)\.bin$')
           .firstMatch(name);
       if (name != expected && fw == null) continue;
       final hash = item['digest'] as String? ?? '';

@@ -20,7 +20,7 @@ extension PlaceLedPanel on _ScreenState {
       if (ticks == null)
         txt(
             d.online
-                ? '请升级至固件 1.0.9+18 或更新版本。'
+                ? '请升级至固件 1.1.0 或更新版本。'
                 : '连接设备后可设置 GPIO16 的点亮时间和 PWM 亮度。',
             color: muted,
             size: 13)

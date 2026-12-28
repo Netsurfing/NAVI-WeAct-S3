@@ -2,6 +2,10 @@
 
 mainmenu "NAVI WeAct ESP32-S3-B firmware"
 
+# Use the same three components for the signed header and the device UI.
+config MCUBOOT_IMGTOOL_SIGN_VERSION
+	default "$(APPVERSION)"
+
 source "Kconfig.zephyr"
 
 config NAVI_MOTOR

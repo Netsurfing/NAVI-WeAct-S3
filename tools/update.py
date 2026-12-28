@@ -22,6 +22,11 @@ FIRMWARE = (Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file
 BOARD = b"weact_esp32s3_b/esp32s3/procpu"
 
 
+def firmware_version(major, minor, revision, build):
+    base = f"{major}.{minor}.{revision}"
+    return f"{base}+{build}" if build else base
+
+
 def verified(path):
     if not 128 < path.stat().st_size < 0x17F000:
         raise ValueError("Select the WeAct signed update BIN, not a factory image.")
@@ -37,7 +42,7 @@ def verified(path):
     if result != VerifyResult.OK or sha256(data[:end]).digest() != digest:
         raise ValueError("WeAct signature or image hash mismatch.")
     if sys.stdout:
-        print("Verified NAVI %d.%d.%d+%d" % version, digest.hex())
+        print("Verified NAVI", firmware_version(*version), digest.hex())
     return data, digest
 
 

@@ -365,7 +365,7 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	int ticks, percent, on;
 	int led_rc = place_led_status(&ticks, &percent, &on);
 	snprintk(out, size, "L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
+		 ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wifi ? challenge : 0);
 	return rc;

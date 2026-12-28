@@ -13,6 +13,11 @@ FRAME = b'S3 1.0.9+7 0 0 0 0 0 7400 -1000 -7400 0 10 50 1 0 a10 END'
 
 
 class TestBench(unittest.TestCase):
+    def test_firmware_versions(self):
+        self.assertEqual(update.firmware_version(1, 1, 0, 0), '1.1.0')
+        self.assertEqual(update.firmware_version(1, 0, 9, 18), '1.0.9+18')
+        self.assertEqual(station.decode(FRAME.replace(b'1.0.9+7', b'1.1.0')).version, '1.1.0')
+
     def test_place_led(self):
         from types import SimpleNamespace
         from s3_bridge import Bridge

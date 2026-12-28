@@ -42,7 +42,7 @@ class Bridge:
             with contextlib.redirect_stdout(None):
                 blob, digest = update.verified(Path(arg))
             import struct
-            return dict(hash=digest.hex(), size=len(blob), version='%d.%d.%d+%d' % struct.unpack_from('<BBHI', blob, 20))
+            return dict(hash=digest.hex(), size=len(blob), version=update.firmware_version(*struct.unpack_from('<BBHI', blob, 20)))
         if op == 'close':
             self.close()
             return {}

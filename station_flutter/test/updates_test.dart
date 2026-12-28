@@ -5,6 +5,10 @@ import 'package:navi_s3/updates.dart';
 
 void main() {
   test('numeric station and firmware versions', () {
+    expect(newer('1.1.0', '1.0.9+18'), isTrue);
+    expect(newer('1.0.9+18', '1.1.0'), isFalse);
+    expect(newer('1.1.0', '1.1.0+0'), isFalse);
+    expect(newer('1.1.1', '1.1.0'), isTrue);
     expect(newer('1.10.0', '1.9.8'), isTrue);
     expect(newer('1.0.9+16', '1.0.9+9'), isTrue);
     expect(newer('1.0.9+15', '1.0.9+16'), isFalse);
@@ -36,6 +40,15 @@ void main() {
       final release = Release.parse(data, platform);
       expect(release.app?.version, '1.5.0');
       expect(release.firmware?.version, '1.0.9+16');
+    }
+    final plain = {...data, 'assets': [
+      asset('navi-weact-update-1.1.0.bin'),
+      asset('navi-weact-first-install-1.1.0.bin'),
+    ]};
+    for (final platform in ['ios', 'windows', 'android']) {
+      final firmware = Release.parse(plain, platform).firmware!;
+      expect(firmware.version, '1.1.0');
+      expect(firmware.name, 'navi-weact-update-1.1.0.bin');
     }
     final dir = await Directory.systemTemp.createTemp('navi-test');
     final file = File('${dir.path}/test.bin');

@@ -95,8 +95,14 @@ jobs:
         run: |
           python -m pip install imgtool==2.5.0 littlefs-python==0.19.2
           version=$(sed -n 's/^CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION="\(.*\)"$/\1/p' unsigned/navi-weact/zephyr/.config)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -qx 'VERSION_TWEAK = 0' apps/navi-weact/VERSION
+          test "$version" = "$(awk '/^VERSION_MAJOR |^VERSION_MINOR |^PATCHLEVEL / {print $3}' apps/navi-weact/VERSION | paste -sd.)"
           grep -aFq "$version" unsigned/navi-weact/zephyr/zephyr.bin
+          if grep -aFq "$version+" unsigned/navi-weact/zephyr/zephyr.bin; then
+            echo "Unexpected build suffix in firmware" >&2
+            exit 1
+          fi
           grep -aFq 'weact_esp32s3_b/esp32s3/procpu' unsigned/navi-weact/zephyr/zephyr.bin
           echo "FW_VERSION=$version" >> "$GITHUB_ENV"
       - name: Sign MCUboot image

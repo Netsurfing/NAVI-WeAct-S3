@@ -383,11 +383,36 @@ SHELL_STATIC_SUBCMD_SET_CREATE(media_commands,
 
 SHELL_CMD_REGISTER(media, &media_commands, "NAVI audio.", NULL);
 
+/* Keep Zephyr's app commands available with the NAVI release format. */
+static int cmd_app_version(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(sh, "%s", APP_VERSION_STRING);
+	return 0;
+}
+
+static int cmd_app_build(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	shell_print(sh, "%s", STRINGIFY(APP_BUILD_VERSION));
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(app_commands,
+	SHELL_CMD_ARG(version, NULL, "Show firmware version.", cmd_app_version, 1, 0),
+	SHELL_CMD_ARG(version-extended, NULL, "Show firmware version.", cmd_app_version, 1, 0),
+	SHELL_CMD_ARG(build-version, NULL, "Show build ID.", cmd_app_build, 1, 0),
+	SHELL_SUBCMD_SET_END
+);
+SHELL_CMD_REGISTER(app, &app_commands, "NAVI application version.", NULL);
+
 static int cmd_navi(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
-	shell_print(sh, "NAVI %s %s", APP_VERSION_EXTENDED_STRING, CONFIG_BOARD_TARGET);
+	shell_print(sh, "NAVI %s %s", APP_VERSION_STRING, CONFIG_BOARD_TARGET);
 	return 0;
 }
 

@@ -26,7 +26,7 @@ class Mock extends Link {
     if (op == 'radio') wifi = arg == 'on' ? 1 : 0;
     return {
       'state': <String, dynamic>{
-        'version': '1.0.9+18',
+        'version': '1.1.0',
         'led_ticks': 10, 'led_brightness': 50, 'led_on': 1, 'led_error': 0,
         'guard': 4, 'limit_mv': 7000, 'stable_ms': 2000, 'elapsed_ms': 2000,
         'dir': direction, 'default_dir': 0, 'physical': 0, 'preset': 25,

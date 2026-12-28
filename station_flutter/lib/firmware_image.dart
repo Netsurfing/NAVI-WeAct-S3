@@ -3,6 +3,11 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+String firmwareVersion(int major, int minor, int revision, int build) {
+  final base = '$major.$minor.$revision';
+  return build == 0 ? base : '$base+$build';
+}
+
 /// A signed Espressif MCUboot update image that passed local verification.
 class VerifiedImage {
   const VerifiedImage({
@@ -87,7 +92,7 @@ VerifiedImage verifySignedImage(Uint8List bytes) {
   return VerifiedImage(
     bytes: bytes,
     digest: computed,
-    version: '$major.$minor.$revision+$build',
+    version: firmwareVersion(major, minor, revision, build),
   );
 }
 

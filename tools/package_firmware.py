@@ -111,8 +111,7 @@ def assemble(build, python, public):
     check(magic == 0xACE637D3 and iram <= entry < iram + length, "Invalid S3 entry point")
     version = "%d.%d.%d" % struct.unpack_from("<BBH", app, 20)
     tweak = struct.unpack_from("<I", app, 24)[0]
-    if tweak:
-        version += f"+{tweak}"
+    check(tweak == 0, "New firmware must use a three-part version")
     pack = (OUT / "places.bin").read_bytes()
     voice = build_voice(pack)
     flash = bytearray(b"\xff" * 0x1000000)

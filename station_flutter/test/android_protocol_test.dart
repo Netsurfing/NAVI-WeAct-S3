@@ -14,6 +14,14 @@ Uint8List _hex(String value) => Uint8List.fromList([
     ]);
 
 void main() {
+  test('three-part firmware and legacy build numbers', () {
+    expect(firmwareVersion(1, 1, 0, 0), '1.1.0');
+    expect(firmwareVersion(1, 0, 9, 18), '1.0.9+18');
+    final state = parseStateDatagram(
+      'S3 1.1.0 0 0 0 0 0 0 0 0 0 100 55 1 0 ab END'.codeUnits,
+    );
+    expect(state!['version'], '1.1.0');
+  });
   test('place LED status and commands over Wi-Fi', () async {
     final server = await _DebugServer.start();
     addTearDown(server.close);
