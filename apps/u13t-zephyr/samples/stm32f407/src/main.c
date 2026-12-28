@@ -13,6 +13,7 @@
 
 #ifdef NAVI_PLACE_AUDIO
 #include "places.h"
+#include "place_led.h"
 #define NAVI_NFC_TEXT_BLOCK 4U
 #define NFC_REPEAT_WINDOW_MS 500U
 #define NFC_TEXT_HELP "Read and verify GBK text from physical block 4."
@@ -162,8 +163,11 @@ static int print_card_text(const struct shell *shell, uint32_t uid)
 
 	char *value = err == 0 ? "(empty)" : text;
 #ifdef NAVI_PLACE_AUDIO
-	if (shell == NULL && err > 0) {
-		(void)request_place(value);
+	if (err > 0 && places_has(value)) {
+		place_led_hit();
+		if (shell == NULL) {
+			(void)request_place(value);
+		}
 	}
 #endif
 

@@ -14,6 +14,25 @@ Uint8List _hex(String value) => Uint8List.fromList([
     ]);
 
 void main() {
+  test('place LED status and commands over Wi-Fi', () async {
+    final server = await _DebugServer.start();
+    addTearDown(server.close);
+    server.prefix = 'L 36001 90 1 0 D 0 P 1 V 7200 1000 1000 4 M 0 0 50 0 ';
+    final link = AndroidLink(host: InternetAddress.loopbackIPv4, debugPort: server.port);
+    final state = (await link.call('connect', 'Wi-Fi', (_) {}))['state'];
+    expect(state['led_ticks'], 36001);
+    expect(state['led_brightness'], 90);
+    expect(state['led_on'], 1);
+    expect(state['led_error'], 0);
+    expect(state['guard'], 4);
+    for (final arg in ['0,0', '36001,100', 'test', 'off']) {
+      await link.call('led', arg, (_) {});
+      expect(server.commands.last, 'led $arg');
+    }
+    for (final arg in ['0,101', '36002,0', 'test start']) {
+      await expectLater(link.call('led', arg, (_) {}), throwsException);
+    }
+  });
   test('wireless admin capability and KEY mode', () async {
     final server = await _DebugServer.start();
     addTearDown(server.close);

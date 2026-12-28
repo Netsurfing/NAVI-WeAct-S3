@@ -16,7 +16,8 @@
 
 	zephyr,user {
 		pwms = <&mcpwm0 0 PWM_USEC(50) PWM_POLARITY_NORMAL>,
-		       <&mcpwm0 1 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		       <&mcpwm0 1 PWM_USEC(50) PWM_POLARITY_NORMAL>,
+		       <&ledc0 0 PWM_HZ(1000) PWM_POLARITY_NORMAL>;
 		run-gpios = <&gpio0 4 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
 		awake-gpios = <&gpio0 14 GPIO_ACTIVE_HIGH>;
 		fault-gpios = <&gpio0 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
@@ -54,6 +55,12 @@
 	navi_audio: navi_audio {
 		group1 {
 			pinmux = <I2S1_O_WS_GPIO5>, <I2S1_O_BCK_GPIO6>, <I2S1_O_SD_GPIO7>;
+			output-enable;
+		};
+	};
+	navi_indicator: navi_indicator {
+		group1 {
+			pinmux = <LEDC_CH0_GPIO16>;
 			output-enable;
 		};
 	};
@@ -107,6 +114,18 @@
 };
 &i2c1 { status = "disabled"; };
 &wifi { status = "okay"; };
+
+&ledc0 {
+	pinctrl-0 = <&navi_indicator>;
+	pinctrl-names = "default";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	channel0@0 {
+		reg = <0>;
+		timer = <0>;
+	};
+};
 
 &mcpwm0 {
 	pinctrl-0 = <&navi_drv>;

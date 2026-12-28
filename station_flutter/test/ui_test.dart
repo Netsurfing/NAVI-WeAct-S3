@@ -26,7 +26,8 @@ class Mock extends Link {
     if (op == 'radio') wifi = arg == 'on' ? 1 : 0;
     return {
       'state': <String, dynamic>{
-        'version': '1.0.9+14',
+        'version': '1.0.9+18',
+        'led_ticks': 10, 'led_brightness': 50, 'led_on': 1, 'led_error': 0,
         'guard': 4, 'limit_mv': 7000, 'stable_ms': 2000, 'elapsed_ms': 2000,
         'dir': direction, 'default_dir': 0, 'physical': 0, 'preset': 25,
         'rc': 0,
@@ -49,6 +50,39 @@ class Mock extends Link {
 }
 
 void main() {
+  testWidgets('place LED time, brightness, latch, test and off', (t) async {
+    t.view.physicalSize = const Size(360, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await d.request('connect', 'Wi-Fi');
+    await t.pumpAndSettle();
+    Future<void> tap(String text) async {
+      final button = find.text(text);
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+    }
+    await tap('设置指示灯');
+    await t.enterText(find.byType(TextFormField), '3600.1');
+    await tap('保存指示灯设置');
+    expect(link.calls, ['connect']);
+    await t.enterText(find.byType(TextFormField), '2.5');
+    t.widget<Slider>(find.byType(Slider).last).onChanged!(76);
+    await t.pumpAndSettle();
+    await tap('保存指示灯设置');
+    expect(link.args.last, '25,76');
+    await tap('设置指示灯');
+    await tap('读卡后常亮');
+    await tap('保存指示灯设置');
+    expect(link.args.last, '36001,50');
+    await tap('试灯');
+    await tap('熄灭');
+    expect(link.calls, ['connect', 'led', 'led', 'led', 'led']);
+    expect(link.args.sublist(3), ['test','off']);
+  });
   testWidgets('appearance changes retain the current device session', (t) async {
     t.view.physicalSize = const Size(1200, 865);
     t.view.devicePixelRatio = 1;

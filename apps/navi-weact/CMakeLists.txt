@@ -13,6 +13,7 @@ target_sources(app PRIVATE
   src/main.c
   src/player.c
   src/places.c
+  src/place_led.c
   src/usb_cdc.c
   "${U13T_SOURCE}/samples/stm32f407/src/main.c"
   src/heartbeat.c

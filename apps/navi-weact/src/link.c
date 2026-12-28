@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "control.h"
 #include "places.h"
+#include "place_led.h"
 #include "motor.h"
 #include <zephyr/app_version.h>
 #include <zephyr/net/dhcpv4_server.h>
@@ -335,6 +336,8 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 		rc = ina_shunt(value);
 	} else if (valid && value <= 1 && !strcmp(op, "dir")) {
 		rc = motor_cmd(op, value);
+	} else if (!strcmp(op, "led")) {
+		rc = place_led_command(arg);
 	} else if (!strcmp(op, "guard") && end != arg && !*end && value > 0 && value <= 10800600) {
 		rc = guard_save(value);
 	} else if (valid && !strcmp(op, "preset")) {
@@ -359,8 +362,10 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	int dir = motor_settings(&saved, &speed, &local);
 	int threshold, duration, elapsed;
 	int guard = guard_status(&threshold, &duration, &elapsed);
-	snprintk(out, size, "D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
+	int ticks, percent, on;
+	int led_rc = place_led_status(&ticks, &percent, &on);
+	snprintk(out, size, "L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_EXTENDED_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wifi ? challenge : 0);
 	return rc;
@@ -368,13 +373,13 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 
 static int command(const struct shell *sh, size_t argc, char **argv)
 {
-	char out[192];
+	char out[256];
 	int rc = dispatch(argv[1], argc > 2 ? argv[2] : "", false, out, sizeof(out));
 	shell_print(sh, "%s", out);
 	return rc;
 }
 SHELL_CMD_ARG_REGISTER(s3, NULL,
-		       "status/guard/dir/preset/start/keep/stop/tone/volume/shunt/pair/pairhex/radio on|off",
+		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/stop/tone/volume/shunt/pair/pairhex/radio on|off",
 		       command, 2, 1);
 
 static void server(void *a, void *b, void *c)
@@ -418,7 +423,7 @@ static void server(void *a, void *b, void *c)
 		}
 		struct net_sockaddr_in peer;
 		net_socklen_t len = sizeof(peer);
-		char buf[144], out[192];
+		char buf[144], out[256];
 		int n = zsock_recvfrom(fd, buf, sizeof(buf), 0, (void *)&peer, &len);
 		if (n <= 0 || n >= sizeof(buf)) {
 			continue;

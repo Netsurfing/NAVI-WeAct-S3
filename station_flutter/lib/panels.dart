@@ -194,6 +194,8 @@ extension Panels on _ScreenState {
         ]),
         gap(14),
         wireless(),
+        gap(14),
+        placeLed(),
       ])),
     ]);
   }
@@ -203,7 +205,7 @@ extension Panels on _ScreenState {
           if (b.maxWidth >= 940) return desktopPanel();
           final narrow = b.maxWidth < 745;
           final right = Column(
-            children: [sound(), gap(14), sensor(), gap(14), wireless()],
+            children: [sound(), gap(14), sensor(), gap(14), wireless(), gap(14), placeLed()],
           );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

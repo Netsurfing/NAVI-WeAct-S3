@@ -13,6 +13,24 @@ FRAME = b'S3 1.0.9+7 0 0 0 0 0 7400 -1000 -7400 0 10 50 1 0 a10 END'
 
 
 class TestBench(unittest.TestCase):
+    def test_place_led(self):
+        from types import SimpleNamespace
+        from s3_bridge import Bridge
+        self.assertFalse(hasattr(station.decode(FRAME), 'led_ticks'))
+        state = station.decode(b'L 36001 75 1 0 D 0 P 1 V 7100 5000 1230 3 M 1 0 25 1 ' + FRAME)
+        self.assertEqual((state.led_ticks, state.led_brightness, state.led_on, state.led_error),
+                         (36001, 75, 1, 0))
+        self.assertTrue(state.admin and not state.debug and state.guard == 3)
+        calls = []
+        bridge = Bridge()
+        bridge.link = SimpleNamespace(usb=object(), legacy=False, ask=lambda cmd: calls.append(cmd) or state)
+        for arg in ['0,0', '36001,100', 'test', 'off']:
+            bridge.handle('led', arg)
+        for arg in ['0,101', '36002,50', '-1,50', 'test start']:
+            with self.assertRaises(ValueError):
+                bridge.handle('led', arg)
+        self.assertEqual(calls, ['led 0,0', 'led 36001,100', 'led test', 'led off'])
+
     def test_motor_controls(self):
         from types import SimpleNamespace
         from s3_bridge import Bridge

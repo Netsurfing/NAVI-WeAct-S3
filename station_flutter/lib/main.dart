@@ -13,6 +13,7 @@ import 'updates.dart';
 part 'update_panel.dart';
 
 part 'panels.dart';
+part 'place_led.dart';
 
 part 'appearance.dart';
 

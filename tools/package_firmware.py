@@ -84,7 +84,7 @@ def verify_layout(folder, boot):
     else:
         required += ["CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_USING_OFFSET=y",
                      "CONFIG_U13T_GBK_TEXT=y", "CONFIG_AUDIO_CODEC_MAX98357A=y",
-                     "CONFIG_MCPWM_ESP32=y", "CONFIG_I2C=y", "CONFIG_NAVI_MOTOR=y",
+                     "CONFIG_PWM_LED_ESP32=y", "CONFIG_MCPWM_ESP32=y", "CONFIG_I2C=y", "CONFIG_NAVI_MOTOR=y",
                      "CONFIG_WIFI_ESP32=y", "CONFIG_MCUMGR_TRANSPORT_UDP=y",
                      "CONFIG_USBD_CDC_ACM_CLASS=y", "CONFIG_MCUMGR_GRP_IMG=y",
                      "CONFIG_FILE_SYSTEM_LITTLEFS=y", "CONFIG_FLASH_PAGE_LAYOUT=y"]

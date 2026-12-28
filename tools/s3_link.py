@@ -14,6 +14,9 @@ def decode(data):
         raise ValueError('未收到完整 S3 状态')
     extra = re.search(rb'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ', data)
     motor = dict(zip(('dir', 'default_dir', 'preset', 'physical'), map(int, extra.groups()))) if extra else {}
+    led = re.search(rb'L ([0-9]{1,5}) (100|[0-9]{1,2}) ([01]) (-?[0-9]{1,5}) D ', data)
+    if led and int(led[1]) <= 36001:
+        motor.update(zip(('led_ticks', 'led_brightness', 'led_on', 'led_error'), map(int, led.groups())))
     guard = re.search(rb'V ([0-9]+) ([0-9]+) ([0-9]+) ([0-6]) M ', data)
     if b'D 0 P ' in data or b'D 1 P ' in data:
         motor['debug'] = b'D 1 P ' in data
@@ -42,7 +45,7 @@ class Link:
         if self.usb:
             self.usb.reset_input_buffer()
             self.usb.write(('s3 ' + cmd + '\r').encode())
-            timeout = 5 if cmd.startswith('radio ') else 3 if cmd.startswith(('pair', 'volume', 'preset', 'guard')) else .65
+            timeout = 5 if cmd.startswith('radio ') else 3 if cmd.startswith(('pair', 'volume', 'preset', 'guard', 'led ')) else .65
             end = time.monotonic() + timeout
             reply = b''
             while time.monotonic() < end:

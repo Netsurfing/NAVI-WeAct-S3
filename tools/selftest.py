@@ -18,6 +18,7 @@ def motor_simulation():
     src = ROOT / "apps/navi-weact/src"
     motor = (src / "motor.c").read_text("utf-8")
     ina = (src / "ina.c").read_text("utf-8")
+    led = (src / "place_led.c").read_text("utf-8")
     link = (src / "link.c").read_text("utf-8")
     return """
 #include <errno.h>
@@ -92,6 +93,20 @@ static void supply(int count) {
     while(count--) { clock_ms+=10; motor_sample(voltage,0); }
 }
 #define CHECK(x) if (!(x)) return __LINE__
+#include <stdlib.h>
+#undef pwm_set_pulse_dt
+static struct { uint32_t period; } indicator = {1000000};
+static uint32_t led_saved, led_pulse;
+static int led_write_error;
+static int save_led(uint32_t v) { if (!led_write_error) led_saved=v; return led_write_error; }
+struct k_work;
+#define pwm_set_pulse_dt(p,v) ((led_pulse=(v)),0)
+#define pwm_is_ready_dt(p) 1
+#define K_WORK_DELAYABLE_DEFINE(name,handler) int name
+#define k_work_reschedule(w,d) ((void)0)
+#define k_work_cancel_delayable(w) ((void)0)
+#define ARG_UNUSED(x) ((void)(x))
+""" + led[led.index("#define LED_LATCH"):led.index("static int init_led")] + """
 int simulate_motor(void) {
     struct reading r={0};
     uint16_t found=0;
@@ -274,6 +289,26 @@ int simulate_motor(void) {
     presses(10,0);
     for(int i=0;i<3;i++){presses(6,1); presses(9,0);}
     CHECK(!motor_debug() && !target);
+    CHECK(!lit && ticks==10 && percent==50);
+    place_led_hit(); CHECK(lit && led_pulse==500000);
+    clock_ms+=900; place_led_hit();
+    clock_ms+=100; expire_led(NULL); CHECK(lit);
+    clock_ms+=900; expire_led(NULL); CHECK(!lit && !led_pulse);
+    CHECK(place_led_command("123,101")<0 && place_led_command("36002,1")<0);
+    CHECK(place_led_command("0,")<0 && place_led_command("-1,1")<0);
+    CHECK(!place_led_command("36001,100") && led_saved==36001100 && !lit);
+    CHECK(!place_led_command("test") && lit && led_pulse==1000000);
+    clock_ms+=7200000; expire_led(NULL); CHECK(lit);
+    CHECK(motor_reserve_update());
+    CHECK(place_led_command("20,30")==-EBUSY && !place_led_command("off") && !lit);
+    motor_release_update();
+    CHECK(!place_led_command("0,75")); place_led_hit(); CHECK(!lit);
+    CHECK(!place_led_command("10,0")); place_led_hit(); CHECK(!lit);
+    led_write_error=-EIO;
+    CHECK(place_led_command("100,100")==-EIO && !percent && !reserved);
+    restore_led(15025,0); CHECK(!percent);
+    restore_led(15025,~15025U); CHECK(ticks==15 && percent==25 && !lit);
+    place_led_hit(); CHECK(led_pulse==250000);
     return 0;
 }
 """
@@ -341,7 +376,7 @@ def run():
         try:
             failure = lib.simulate_motor()
             assert failure == 0, f"Motor simulation failed on line {failure} of motor_test.c"
-            print("Motor C checks passed: DRV8833 ramp, updates, timeout, KEY gestures, KEY and nFAULT stops, INA226 signed readings.")
+            print("Motor and place LED C checks passed: DRV8833 ramp, updates, timeout, KEY gestures, KEY and nFAULT stops, INA226 signed readings.")
             lib.speech_sample.argtypes = [ct.c_int16]
             lib.speech_sample.restype = ct.c_int16
             curve = [lib.speech_sample(i) for i in range(-32768, 32768)]

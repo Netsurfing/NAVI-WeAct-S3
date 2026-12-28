@@ -85,6 +85,11 @@ class AndroidLink extends Link {
       cmd = 'radio off';
     } else if (['status', 'stop', 'tone'].contains(op)) {
       cmd = op;
+    } else if (op == 'led' &&
+        (arg == 'off' || arg == 'test' ||
+            (RegExp(r'^[0-9]{1,5},(100|[0-9]{1,2})$').hasMatch(arg) &&
+                int.parse(arg.split(',').first) <= 36001))) {
+      cmd = 'led $arg';
     } else if (op == 'guard' && RegExp(r'^[0-9]{7,8}$').hasMatch(arg)) {
       cmd = 'guard $arg';
     } else if (op == 'start' ||
@@ -187,6 +192,13 @@ Json? parseStateDatagram(List<int> data) {
   result['admin'] = text.contains('P 1 V ');
   if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
     result['debug'] = text.contains('D 1 P ');
+  }
+  final led = RegExp(r'L ([0-9]{1,5}) (100|[0-9]{1,2}) ([01]) (-?[0-9]{1,5}) D ').firstMatch(text);
+  if (led != null && int.parse(led.group(1)!) <= 36001) {
+    const keys = ['led_ticks', 'led_brightness', 'led_on', 'led_error'];
+    for (var i = 0; i < keys.length; i++) {
+      result[keys[i]] = int.parse(led.group(i + 1)!);
+    }
   }
   final guard =
       RegExp(r'V ([0-9]+) ([0-9]+) ([0-9]+) ([0-6]) M ').firstMatch(text);

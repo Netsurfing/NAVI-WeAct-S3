@@ -128,6 +128,8 @@ class Desk extends ChangeNotifier {
           'radio',
         ].contains(op) &&
         active) return null;
+    if (op == 'led' && (!ready || !state.containsKey('led_ticks') ||
+        (arg != 'off' && (active || state['debug'] == true)))) return null;
     if (op == 'start' && !ready) return null;
     if (op == 'stop' || op == 'close') urgent = '';
     job = op;
@@ -222,6 +224,11 @@ class Desk extends ChangeNotifier {
           info(
             {
                   'dir': '当前方向已切换，重启后恢复默认方向',
+                  'led': switch (arg) {
+                    'off' => '地名指示灯已熄灭',
+                    'test' => '已按保存的参数试灯',
+                    _ => '地名指示灯设置已保存到设备',
+                  },
                   'guard': '电压门槛和稳定时间已保存，重新计时',
                   'preset': '默认方向和启动键设置已保存到设备',
                   'stop': '已发送停机指令',
