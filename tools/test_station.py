@@ -145,7 +145,7 @@ class TestBench(unittest.TestCase):
             sock.bind(('127.0.0.1', 8833))
             sock.settimeout(2)
             def fake():
-                for i in range(4):
+                for i in range(7):
                     buf, addr = sock.recvfrom(128)
                     recv.append(buf)
                     sock.sendto(FRAME, addr)
@@ -155,8 +155,18 @@ class TestBench(unittest.TestCase):
                 link = station.Link(station.AP)
                 for cmd in ['start 15', 'keep 25', 'stop']:
                     link.ask(cmd)
+                from s3_bridge import Bridge
+                bridge = Bridge()
+                bridge.link = link
+                token = bridge.handle('status')['state']['nonce']
+                for op in ('replay', 'renew'):
+                    bridge.handle(op, token)
+                    for bad in ('0', '', '123456789', 'ab stop'):
+                        with self.assertRaises(ValueError):
+                            bridge.handle(op, bad)
             thread.join()
-        self.assertEqual(recv, [b'status', b'start 15,a10', b'keep 25', b'stop'])
+        self.assertEqual(recv, [b'status', b'start 15,a10', b'keep 25', b'stop',
+                                b'status', b'replay a10', b'renew a10'])
 
     def test_signed(self):
         name = next(line.split('  ')[-1] for line in (update.FIRMWARE / 'SHA256SUMS').read_text().splitlines()

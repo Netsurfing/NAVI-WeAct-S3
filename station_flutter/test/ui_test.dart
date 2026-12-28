@@ -45,7 +45,7 @@ class Mock extends Link {
         'mw': -866,
         'alert': 0,
         'shunt': 10,
-        'wifi': wifi,
+        'wifi': wifi, 'nonce': 'beef',
         'ap_error': 0,
       },
       'key': arg,
@@ -54,6 +54,42 @@ class Mock extends Link {
 }
 
 void main() {
+  testWidgets('phone Wi-Fi replay button, version gate, consent and stop', (t) async {
+    t.view.physicalSize = const Size(360, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock()..wifi = 1..version = '1.1.1';
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await d.request('connect', 'Wi-Fi');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Wi-Fi 原样反转需固件'), findsOneWidget);
+    expect(d.canReplay, false);
+    link.version = '1.1.2';
+    await d.request('status');
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final button = find.text(label).last;
+      await t.ensureVisible(button);
+      await t.pumpAndSettle();
+      await t.tap(button);
+      await t.pumpAndSettle();
+    }
+    await tap('原样反转');
+    expect(link.calls, isNot(contains('replay')));
+    await tap('确认反转');
+    expect(d.replaying, true);
+    await d.request('renew');
+    expect(link.args.last, 'beef');
+    await tap('停止');
+    expect(link.calls.last, 'stop');
+    expect(d.active, false);
+    final pending = d.request('replay');
+    d.stop();
+    await pending;
+    await t.pumpAndSettle();
+    expect(link.calls.where((c) => c == 'replay'), hasLength(1));
+  });
+
   testWidgets('USB replay requires consent, renews and stops with Esc', (t) async {
     t.view.physicalSize = const Size(1200, 900);
     t.view.devicePixelRatio = 1;

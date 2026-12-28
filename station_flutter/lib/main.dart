@@ -162,7 +162,7 @@ class _ScreenState extends State<Screen> {
     }
     lifecycle = AppLifecycleListener(
       onInactive: () {
-        if (mobile && (d.active || d.job == 'start')) d.stop();
+        if (mobile && (d.active || d.job == 'start' || d.job == 'replay')) d.stop();
       },
       onExitRequested: () async {
         if (d.upgrading) {

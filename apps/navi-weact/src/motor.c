@@ -140,6 +140,7 @@ static struct segment {
 	uint8_t setpoint, duty;
 } trace[512];
 static int count, cursor;
+static int replay_session; /* Zero identifies the local USB shell. */
 static bool recording, valid_trace, trace_dir, playing, prior_dir;
 static int64_t origin;
 
@@ -526,6 +527,7 @@ int motor_cmd(const char *op, int value)
 		} else {
 			prior_dir = reverse;
 			reverse = !trace_dir;
+			replay_session = value;
 			playing = true;
 			cursor = count - 1;
 			rc = start_locked(trace[cursor].setpoint, now, false);
@@ -537,7 +539,7 @@ int motor_cmd(const char *op, int value)
 			}
 		}
 	} else if (!strcmp(op, "renew")) {
-		if (playing) {
+		if (playing && replay_session == value) {
 			deadline = now + 1500;
 		} else {
 			rc = -EACCES;

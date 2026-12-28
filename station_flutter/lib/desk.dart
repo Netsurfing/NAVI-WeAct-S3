@@ -51,11 +51,13 @@ class Desk extends ChangeNotifier {
   bool online = false, legacy = false, driving = false, failed = false;
   int speed = 15, volume = 50, progress = 0, page = 0;
   bool replaying = false;
-  bool get supportsReplay =>
-      online && !legacy && !mobile && port != 'Wi-Fi' &&
-      (state['version'] == '1.1.1' ||
-          newer(state['version'] as String? ?? '', '1.1.1') ||
-          state['version'] == '1.1.1+0');
+  String _replayToken = '';
+  bool get supportsReplay {
+    final version = state['version'] as String? ?? '';
+    final minimum = port == 'Wi-Fi' ? '1.1.2' : '1.1.1';
+    return online && !legacy &&
+        (version == minimum || version == '$minimum+0' || newer(version, minimum));
+  }
   bool get canReplay => supportsReplay && ready && !active &&
       state['debug'] != true && state['guard'] == 4 && urgent.isEmpty;
   bool get active => replaying || driving || (state['target'] ?? 0) > 0;
@@ -78,6 +80,7 @@ class Desk extends ChangeNotifier {
   }
 
   void clear() {
+    _replayToken = '';
     online = legacy = driving = replaying = false;
     state = {};
     urgent = '';
@@ -86,6 +89,7 @@ class Desk extends ChangeNotifier {
 
   void stop({bool disconnect = false}) {
     cancelEpoch++;
+    _replayToken = '';
     driving = replaying = false;
     if (!online || upgrading) return;
     if (urgent != 'close') urgent = disconnect ? 'close' : 'stop';
@@ -144,7 +148,10 @@ class Desk extends ChangeNotifier {
     if (op == 'renew' && !replaying) return null;
     if (replaying && !['renew', 'stop', 'close'].contains(op)) return null;
     if (op == 'start' && !ready) return null;
-    if (op == 'stop' || op == 'close') urgent = '';
+    if (op == 'stop' || op == 'close') {
+      urgent = _replayToken = '';
+      driving = replaying = false;
+    }
     job = op;
     if (upgrading) progress = 0;
     if (op == 'verify') {
@@ -153,6 +160,25 @@ class Desk extends ChangeNotifier {
     }
     if (locked) notifyListeners();
     try {
+      if ((op == 'replay' || op == 'renew') && port == 'Wi-Fi') {
+        if (op == 'replay') {
+          // A stop or disconnect during the challenge must cancel the launch.
+          final response = await link.call('status', '', (_) {});
+          if (dead || epoch != cancelEpoch || urgent.isNotEmpty) return null;
+          final fresh = response['state'] as Json;
+          final token = fresh['nonce'] as String? ?? '';
+          if (fresh['rc'] != 0 || fresh['version'] != state['version'] ||
+              fresh['wifi'] != 1 || fresh['target'] != 0 ||
+              fresh['guard'] != 4 || fresh['debug'] == true ||
+              !RegExp(r'^[0-9a-fA-F]{1,8}$').hasMatch(token) ||
+              int.parse(token, radix: 16) == 0) {
+            info('无法反转，请检查固件、电压和热点连接', error: true);
+            return null;
+          }
+          _replayToken = token;
+        }
+        arg = _replayToken;
+      }
       final result = await link.call(op, arg, (value) {
         progress = value;
         if (!dead) notifyListeners();
@@ -211,11 +237,14 @@ class Desk extends ChangeNotifier {
           final running = state['target'] > 0;
           replaying = running && state['rc'] == 0 &&
               epoch == cancelEpoch && urgent.isEmpty;
+          if (!replaying) _replayToken = '';
           if (replaying) {
-            info('原样反转中 · 设定 ${state["target"]}% · 按 Esc 或 KEY 停止');
+            info('原样反转中 · 设定 ${state["target"]}% · 点停止或按 KEY 停机');
           } else if (urgent.isEmpty) {
             if (op == 'renew' && running) stop();
-            if (state['fault'] != 0) {
+            if (op == 'replay' && state['rc'] == -61) {
+              info('没有有效运行记录，请先完成一次正常运行', error: true);
+            } else if (state['fault'] != 0) {
               info('反转保护停机 (${state["fault"]})', error: true);
             } else if (op == 'renew' && !running) {
               info('原样反转已停止');
@@ -276,7 +305,11 @@ class Desk extends ChangeNotifier {
       }
     } catch (e) {
       if (replaying || op == 'replay' || op == 'renew') {
-        link.dispose(); // Closing the bridge requests stop. Firmware also times out.
+        try {
+          await link.call('close', '', (_) {}).timeout(const Duration(seconds: 1));
+        } catch (_) {
+          link.dispose(); // The independent firmware watchdog remains active.
+        }
       }
       clear();
       info('操作失败，请检查连接或文件。$e', error: true);

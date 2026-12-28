@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navi_s3/android_link.dart';
 import 'package:navi_s3/cbor.dart';
+import 'package:navi_s3/desk.dart';
 import 'package:navi_s3/firmware_image.dart';
 import 'package:navi_s3/mcumgr.dart';
 
@@ -158,6 +159,34 @@ void main() {
     );
   });
 
+  test('Android Wi-Fi replay uses a fresh challenge, renews and stops', () async {
+    final server = await _DebugServer.start();
+    server.version = '1.1.2';
+    server.prefix = 'D 0 P 1 V 7000 2000 2000 4 M 0 0 25 0 ';
+    final link = AndroidLink(host: InternetAddress.loopbackIPv4,
+        debugPort: server.port, timeout: const Duration(milliseconds: 300));
+    final d = Desk(client: link);
+    addTearDown(server.close);
+    addTearDown(d.dispose);
+    await d.request('connect', 'Wi-Fi');
+    expect(d.canReplay, true);
+    await d.request('replay');
+    expect(d.replaying, true);
+    await d.request('keep', '99');
+    await d.request('renew');
+    await d.request('stop');
+    expect(server.commands, ['status', 'status', 'replay cafe', 'renew cafe', 'stop']);
+    expect(d.active, false);
+    for (final arg in ['', '0', '123456789', 'cafe stop']) {
+      await expectLater(link.call('replay', arg, (_) {}), throwsException);
+    }
+    server.dropReplay = true;
+    await d.request('replay');
+    expect(server.commands.where((s) => s == 'replay cafe'), hasLength(2));
+    expect(server.commands.last, 'stop');
+    expect(d.online, false);
+  });
+
   test('AndroidLink answers UDP debug protocol and challenges start', () async {
     final server = await _DebugServer.start();
     final link = AndroidLink(
@@ -238,7 +267,8 @@ class _DebugServer {
   _DebugServer(this.socket, this._subscription);
   final RawDatagramSocket socket;
   final StreamSubscription<RawSocketEvent> _subscription;
-  String prefix = '';
+  String prefix = '', version = '1.0.9+11';
+  bool dropReplay = false;
   final commands = <String>[];
 
   int get port => socket.port;
@@ -256,9 +286,11 @@ class _DebugServer {
         if (datagram == null) break;
         final command = String.fromCharCodes(datagram.data);
         server.commands.add(command);
-        final target = command.startsWith('start ') ? 15 : 0;
+        if (server.dropReplay && command.startsWith('replay ')) continue;
+        final target = command.startsWith('start ') ||
+                command == 'replay cafe' || command == 'renew cafe' ? 15 : 0;
         final reply =
-            'S3 1.0.9+11 0 $target 13 0 0 7100 -122 -866 0 100 55 1 0 cafe END';
+            'S3 ${server.version} 0 $target 13 0 0 7100 -122 -866 0 100 55 1 0 cafe END';
         socket.send(
             (server.prefix + reply).codeUnits, datagram.address, datagram.port);
       }

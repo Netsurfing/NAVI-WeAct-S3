@@ -269,11 +269,13 @@ static int radio_command(enum radio_action action)
 /* Every wireless start needs a fresh, short-lived challenge from status.
  * Retransmitted keep packets can never restart a stopped motor. */
 static uint32_t challenge;
+static uint32_t challenge_peer, replay_peer;
 static int64_t expires;
 /* Only the AP thread sets this flag and completes the reserved shutdown. */
 static bool pending_off;
-static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
+static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 {
+	bool wifi = peer != 0;
 	int rc = -EINVAL;
 	char *end;
 	long value = strtol(arg, &end, 10);
@@ -281,13 +283,35 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	if (!strcmp(op, "status")) {
 		rc = 0;
 		if (wifi) {
+			challenge_peer = peer;
 			challenge = sys_rand32_get();
 			expires = k_uptime_get() + 1000;
 		}
 	} else if (!strcmp(op, "stop")) {
+		if (wifi) {
+			challenge = 0;
+		}
 		rc = motor_cmd(op, 0);
-	} else if ((!strcmp(op, "replay") || !strcmp(op, "renew")) && !wifi && !*arg) {
-		rc = motor_cmd(op, 0);
+	} else if (!strcmp(op, "replay") || !strcmp(op, "renew")) {
+		if (!wifi && !*arg) {
+			rc = motor_cmd(op, 0);
+		} else if (wifi && radio_active() && *arg && strlen(arg) <= 8 &&
+			   strspn(arg, "0123456789abcdefABCDEF") == strlen(arg)) {
+			uint32_t token = strtoul(arg, NULL, 16);
+			rc = -EACCES;
+			if (!strcmp(op, "replay")) {
+				if (token && token == challenge && peer == challenge_peer &&
+				    k_uptime_get() < expires) {
+					challenge = 0;
+					rc = motor_cmd(op, (int)token);
+					if (!rc) {
+						replay_peer = peer;
+					}
+				}
+			} else if (token && peer == replay_peer) {
+				rc = motor_cmd(op, (int)token);
+			}
+		}
 	} else if (!strcmp(op, "tone")) {
 		rc = debug_audio(-1);
 	} else if (!strcmp(op, "radio")) {
@@ -349,7 +373,7 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	} else if (value >= 1 && value <= 100 && !strcmp(op, "start")) {
 		if (!wifi && valid) {
 			rc = motor_cmd(op, value);
-		} else if (wifi && *end == ',' && challenge && k_uptime_get() < expires) {
+		} else if (wifi && peer == challenge_peer && *end == ',' && challenge && k_uptime_get() < expires) {
 			uint32_t nonce = strtoul(end + 1, &end, 16);
 			if (!*end && nonce == challenge) {
 				challenge = 0;
@@ -369,14 +393,14 @@ static int dispatch(char *op, char *arg, bool wifi, char *out, size_t size)
 	snprintk(out, size, "L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
 		 ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
-		 radio_active(), (int)atomic_get(&radio_error), wifi ? challenge : 0);
+		 radio_active(), (int)atomic_get(&radio_error), wifi && peer == challenge_peer ? challenge : 0);
 	return rc;
 }
 
 static int command(const struct shell *sh, size_t argc, char **argv)
 {
 	char out[256];
-	int rc = dispatch(argv[1], argc > 2 ? argv[2] : "", false, out, sizeof(out));
+	int rc = dispatch(argv[1], argc > 2 ? argv[2] : "", 0, out, sizeof(out));
 	shell_print(sh, "%s", out);
 	return rc;
 }
@@ -438,7 +462,13 @@ static void server(void *a, void *b, void *c)
 		if (arg) {
 			*arg++ = 0;
 		}
-		dispatch(buf, arg ? arg : "", true, out, sizeof(out));
+		/* Clients use ephemeral UDP ports. Bind replay to IPv4 + session. */
+		uint32_t source;
+		memcpy(&source, &peer.sin_addr, sizeof(source));
+		if (!source) {
+			continue;
+		}
+		dispatch(buf, arg ? arg : "", source, out, sizeof(out));
 		zsock_sendto(fd, out, strlen(out), 0, (void *)&peer, len);
 		if (pending_off) {
 			pending_off = false;

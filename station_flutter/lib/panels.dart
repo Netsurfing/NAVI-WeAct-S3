@@ -482,6 +482,8 @@ extension Panels on _ScreenState {
           ),
         ],
       ),
+      if (d.online && !d.legacy && d.port == 'Wi-Fi' && !d.supportsReplay)
+        txt('Wi-Fi 原样反转需固件 1.1.2 或更新版本', color: muted, size: 12),
       if (d.supportsReplay) ...[
         gap(10),
         btn(
@@ -493,7 +495,7 @@ extension Panels on _ScreenState {
                   final port = d.port;
                   if (await confirm(
                         '确认原样反转',
-                        '请架空车轮。将按上一程相反方向倒序回放 PWM，可能立即以高占空比启动。到时自动停车，可按 Esc 或 KEY 停止。',
+                        '请架空车轮。将按上一程相反方向倒序回放 PWM，可能立即以高占空比启动。到时自动停车，可点停止或按 KEY 停机。',
                         '确认反转',
                       ) &&
                       !d.dead && epoch == d.cancelEpoch &&

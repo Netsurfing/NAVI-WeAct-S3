@@ -36,7 +36,8 @@ static int pwm_set_pulse_dt(struct pwm *p,int v){p->pulse=v;return 0;}
 extern int updating;
 #define debug_audio(x) 0
 #define admin_allowed() false
-#define radio_active() false
+static bool ap_enabled;
+#define radio_active() ap_enabled
 #define radio_command(x) 0
 #define PSK_MAX_LEN 64
 #define password_write(...) 0
@@ -48,7 +49,7 @@ extern int updating;
 struct reading {int mv,ma,mw,alert,shunt,error;};
 static struct reading ina_reading(void){return (struct reading){0};}
 #define place_led_status(t,p,o) (*(t)=*(p)=*(o)=0)
-#define APP_VERSION_STRING "1.1.1"
+#define APP_VERSION_STRING "1.1.2"
 #define snprintk snprintf
 #define atomic_get(x) 0
 struct shell {int unused;};
@@ -65,6 +66,14 @@ int main(void){
     configure_guard(3000001);
     advance(120);
     assert(usb("replay","")==-ENODATA);
+    char response[256];
+#define WIFI(peer,op,arg) dispatch(op,arg,peer,response,sizeof response)
+    assert(!WIFI(1,"status",""));
+    assert(WIFI(1,"replay","1")<0 && !awake);
+    ap_enabled=true;
+    assert(!WIFI(1,"status",""));
+    assert(WIFI(1,"replay","1")==-ENODATA);
+    assert(!challenge && !awake);
     assert(!usb("start","2"));
     advance(60);
     assert(drive.pulse==2);
@@ -100,6 +109,27 @@ int main(void){
     advance(1500);assert(!awake && failed==-ETIMEDOUT && reverse);
     advance(800);assert(!usb("replay",""));advance(1100);
     assert(!usb("renew",""));advance(900);assert(!awake && !failed);
+    advance(800);
+    assert(!WIFI(1,"status",""));advance(1000);
+    assert(WIFI(1,"replay","1")<0 && !awake);
+    assert(!WIFI(1,"status",""));
+    assert(WIFI(2,"replay","1")<0);
+    assert(WIFI(1,"replay","0")<0 && WIFI(1,"replay","1x")<0);
+    assert(WIFI(1,"replay","000000001")<0);
+    assert(!WIFI(1,"replay","1") && playing && drive.pulse==5);
+    assert(WIFI(1,"replay","1")<0 && WIFI(1,"keep","100")<0);
+    advance(1000);
+    assert(usb("renew","")<0 && WIFI(2,"renew","1")<0);
+    assert(WIFI(1,"renew","2")<0 && WIFI(1,"renew","")<0);
+    advance(500);assert(!awake && failed==-ETIMEDOUT);
+    assert(WIFI(1,"renew","1")<0 && !awake);
+    advance(800);assert(!WIFI(1,"status",""));assert(!WIFI(1,"replay","1"));
+    advance(1000);assert(!WIFI(1,"renew","1"));
+    advance(999);assert(playing);advance(1);assert(!playing && !awake && !failed);
+    advance(800);assert(!WIFI(1,"status",""));assert(!WIFI(1,"replay","1"));
+    assert(!WIFI(2,"stop","") && !awake);
+    advance(800);assert(!usb("replay",""));assert(WIFI(1,"renew","1")<0);
+    assert(!usb("stop",""));
     advance(800);assert(!usb("start","3"));
     for(int i=0;i<520;i++){advance(1);assert(!usb("keep",i%2?"3":"4"));}
     assert(!usb("stop",""));advance(800);assert(usb("replay","")==-ENODATA);
@@ -117,7 +147,7 @@ int main(void){
     advance(300);assert(!awake && !brake_until);
     debug_mode=false;advance(500);assert(!usb("replay",""));
     advance(71);assert(!awake && !playing);
-    puts("PASS: USB dispatch, PWM timeline, guards, renew, timeout, overflow");
+    puts("PASS: Wi-Fi challenge/session, USB dispatch, PWM timeline, guards, renew, timeout, overflow");
 }
 """
 code = (stubs + motor[motor.index('static bool ready'):motor.index('/* KEY gestures')]

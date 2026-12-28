@@ -1,8 +1,8 @@
 # NAVI S3 · WeAct ESP32-S3-B
 
-[![四端构建与发布](https://github.com/Netsurfing/NAVI-WeAct-S3/actions/workflows/release.yml/badge.svg)](https://github.com/Netsurfing/NAVI-WeAct-S3/actions/workflows/release.yml)
+[![固件与服务站构建发布](https://github.com/Netsurfing/NAVI-WeAct-S3/actions/workflows/release.yml/badge.svg)](https://github.com/Netsurfing/NAVI-WeAct-S3/actions/workflows/release.yml)
 
-Zephyr **1.1.1** 与 Flutter 服务站 **1.6.2**。配套 U13T、MAX98357A、INA226 和 DRV8833。
+Zephyr **1.1.2** 与 Flutter 服务站 **1.6.3**。配套 U13T、MAX98357A、INA226 和 DRV8833。
 
 GPIO16 为外接地名指示灯，高电平有效，1 kHz PWM。普通低电流 LED 正极经 1 kΩ 电阻接 GPIO16，负极接 GND。控制台的「地名指示灯」可设置亮度、定时或读卡后常亮，也可试灯和熄灭。默认亮 1 秒，亮度 50%。详见 [接线及使用说明](S3-使用说明.md)。
 
@@ -10,9 +10,9 @@ GPIO16 为外接地名指示灯，高电平有效，1 kHz PWM。普通低电流 
 
 ## 安装与更新
 
-- Windows x64 解压后运行 `NAVI-S3.exe`。支持原生 USB 和 Wi-Fi。Android ARM64 安装 APK，沿用旧调试证书。iPhone 和 iPad 提供待签名 IPA 和 Apple Silicon 模拟器包。
+- Windows x64 解压后运行 `NAVI-S3.exe`。支持原生 USB 和 Wi-Fi。Android ARM64 安装 APK，沿用旧调试证书。本次不构建 iOS。
 - 手机使用 Wi-Fi。首次配置热点密码仍需电脑 USB，之后长按 KEY 2 秒开热点。已连接时，可短按 KEY 授权手机修改密码或关闭热点。
-- 旧版需手动安装一次。服务站启动时优先读取 GitHub Releases 的 navi-release.json，无法下载时回退到 GitHub API。顶栏云朵可重查、下载并校验 SHA-256。Windows 单独解压启动新版本，Android 交由系统确认，iOS 将 IPA 存到“文件”供签名。
+- 旧版需手动安装一次。服务站启动时优先读取 GitHub Releases 的 navi-release.json，无法下载时回退到 GitHub API。顶栏云朵可重查、下载并校验 SHA-256。Windows 单独解压启动新版本，Android 交由系统确认。
 - 请先更新服务站到 1.6.1 或更新版本，以便自动识别三段式固件版本。下载固件后可离线点“读取缓存固件”。现有板只用 `navi-weact-update`，断开电机动力，试运行并确认。整片 `first-install` 会覆盖设置和语音。
 
 ## 外观
@@ -21,9 +21,9 @@ GPIO16 为外接地名指示灯，高电平有效，1 kHz PWM。普通低电流 
 
 ## KEY 调试
 
-停机三击进出，双击换向，长按 0.6 秒点动，松手制动。正转橙闪、反转白闪。调试期间外部开关和服务站启动被锁定，停止指令仍有效。首次必须保存电压门槛与稳定时间。调试上限 50%，实际占空比受电压调节。测量及控制存在延迟，无法阻止瞬时跌落。请架空车轮测试，1.1.1 尚未做带载实测。
+停机三击进出，双击换向，长按 0.6 秒点动，松手制动。正转橙闪、反转白闪。调试期间外部开关和服务站启动被锁定，停止指令仍有效。首次必须保存电压门槛与稳定时间。调试上限 50%，实际占空比受电压调节。测量及控制存在延迟，无法阻止瞬时跌落。请架空车轮测试，1.1.2 尚未做带载实测。
 
-[原样反转使用说明](docs/replay-1.1.1.md) · USB 回放上一程的设定值与 PWM，按时间倒序运行后自动停车。
+[原样反转使用说明](docs/replay-1.1.1.md) · Android 和 Windows 通过 Wi-Fi、Windows 也可通过 USB 回放上一程的设定值与 PWM，按时间倒序运行后自动停车。
 
 ![模拟数据预览](docs/windows-preview.png)
 

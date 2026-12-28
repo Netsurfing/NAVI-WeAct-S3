@@ -80,6 +80,9 @@ class Bridge:
             cmd = 'radio ' + arg
         elif op in ('replay', 'renew') and self.link.usb and not arg:
             cmd = op
+        elif (op in ('replay', 'renew') and not self.link.usb and
+              re.fullmatch('[0-9a-fA-F]{1,8}', arg) and int(arg, 16)):
+            cmd = op + ' ' + arg
         elif op in ('status', 'stop', 'tone'):
             cmd = op
         elif op == 'led' and (arg in ('test', 'off') or (

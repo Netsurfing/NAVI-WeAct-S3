@@ -83,6 +83,10 @@ class AndroidLink extends Link {
           'pairhex ${arg.codeUnits.map((c) => c.toRadixString(16).padLeft(2, '0')).join()}';
     } else if (op == 'radio' && arg == 'off') {
       cmd = 'radio off';
+    } else if ((op == 'replay' || op == 'renew') &&
+        RegExp(r'^[0-9a-fA-F]{1,8}$').hasMatch(arg) &&
+        int.parse(arg, radix: 16) != 0) {
+      cmd = '$op $arg';
     } else if (['status', 'stop', 'tone'].contains(op)) {
       cmd = op;
     } else if (op == 'led' &&
@@ -133,6 +137,7 @@ class AndroidLink extends Link {
     });
     try {
       final single = cmd.startsWith('start ') ||
+          cmd.startsWith('replay ') || cmd.startsWith('renew ') ||
           cmd == 'tone' ||
           cmd.startsWith('pairhex ') ||
           cmd == 'radio off';

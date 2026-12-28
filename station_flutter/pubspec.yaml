@@ -1,7 +1,7 @@
 name: navi_s3
 description: NAVI S3 Windows, Android and iOS service station
 publish_to: none
-version: 1.6.2+11
+version: 1.6.3+12
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
