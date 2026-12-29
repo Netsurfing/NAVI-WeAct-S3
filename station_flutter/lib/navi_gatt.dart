@@ -15,49 +15,92 @@ class NaviGatt {
   bool _subscribed = false;
   String get id => _id ?? (throw StateError('蓝牙已断开'));
 
+  void Function(String)? onStage;
+
+  static bool matches(BleDevice device) =>
+      device.services.any((uuid) => uuid.toLowerCase() == service) ||
+      device.name?.trim().toUpperCase() == 'NAVI-S3' ||
+      device.rawName?.trim().toUpperCase() == 'NAVI-S3';
+
+  static bool hasControl(List<BleService> services) => services.any(
+      (s) => s.uuid == service && s.characteristics.any((c) => c.uuid == control));
+
   Future<void> open() async {
     await close();
     if (Platform.isAndroid) await UniversalBle.requestPermissions();
     final devices = <String>{};
-    final scan = UniversalBle.scanStream.listen((device) {
-      if (device.services.contains(service)) devices.add(device.deviceId);
-    });
+    void collect(BleDevice device) {
+      if (matches(device)) devices.add(device.deviceId.toLowerCase());
+    }
+    // A connected peripheral may no longer advertise. Check both sources.
+    Future<void> connected() async {
+      try {
+        final list = await UniversalBle.getSystemDevices(
+            timeout: const Duration(seconds: 3));
+        list.forEach(collect);
+      } catch (_) {
+        // Some adapters only support discovery by advertisement.
+      }
+    }
+    onStage?.call('正在查找 NAVI-S3 和系统已连接的蓝牙设备');
+    await connected();
+    final scan = UniversalBle.scanStream.listen(collect);
     try {
-      await UniversalBle.startScan(scanFilter:ScanFilter(withServices:[service]));
-      await Future<void>.delayed(const Duration(seconds:4));
+      await UniversalBle.startScan();
+      for (int i = 0; i < 10; i++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (i >= 3 && devices.isNotEmpty) break;
+      }
     } finally {
       await scan.cancel();
       await UniversalBle.stopScan();
     }
-    if (devices.isEmpty) throw Exception('未发现 NAVI-S3，请检查蓝牙权限并长按 KEY 2 秒开启蓝牙');
+    if (devices.isEmpty) await connected();
+    if (devices.isEmpty) throw Exception('未发现 NAVI-S3。请断开另一端连接，检查附近设备权限和板上蓝牙开关');
     if (devices.length != 1) throw Exception('发现多块 NAVI-S3，请只开启目标板的蓝牙');
     _id = devices.single;
+    var stage = '连接蓝牙';
     try {
-      await UniversalBle.connect(id,timeout:const Duration(seconds:12));
-      await UniversalBle.discoverServices(id);
-      if (Platform.isAndroid || Platform.isWindows) {
-        try {
-          final mtu = await UniversalBle.requestMtu(id,247);
-          _payload = (mtu-3).clamp(20,244);
-        } catch (_) { _payload = 20; }
-      }
-      // Some hosts report insufficient authentication while the OS dialog is open.
-      final watch = Stopwatch()..start();
-      const window = Duration(seconds:45);
-      while (true) {
-        final remaining = window-watch.elapsed;
-        if (remaining <= Duration.zero) throw TimeoutException('蓝牙配对超时');
-        try {
-          await UniversalBle.read(id,service,control,timeout:remaining);
-          break;
-        } catch (_) {
-          if (watch.elapsed>=window || await UniversalBle.getConnectionState(id) != BleConnectionState.connected) rethrow;
-          await Future<void>.delayed(const Duration(milliseconds:750));
+      onStage?.call('已找到 NAVI-S3，正在建立连接');
+      await UniversalBle.connect(id, timeout: const Duration(seconds: 30));
+      stage = '查找控制服务';
+      onStage?.call('正在核对 NAVI-S3 控制服务');
+      final services = await UniversalBle.discoverServices(id,
+          timeout: const Duration(seconds: 20));
+      if (!hasControl(services)) throw const FormatException('缺少 NAVI-S3 控制特征');
+      stage = '系统配对';
+      onStage?.call('请在系统窗口输入配对码，已有绑定则自动验证');
+      await UniversalBle.pair(id, timeout: const Duration(seconds: 45));
+      stage = '验证加密连接';
+      onStage?.call('正在验证加密连接');
+      // Re-discover if the OS replaced the GATT link during pairing.
+      if (await UniversalBle.getConnectionState(id) != BleConnectionState.connected) {
+        await UniversalBle.connect(id, timeout: const Duration(seconds: 15));
+        if (!hasControl(await UniversalBle.discoverServices(id))) {
+          throw const FormatException('配对后未找到控制服务');
         }
       }
-    } catch (_) {
+      try {
+        final mtu = await UniversalBle.requestMtu(id, 247,
+            timeout: const Duration(seconds: 5));
+        _payload = (mtu - 3).clamp(20, 244);
+      } catch (_) {
+        _payload = 20;
+      }
+      // Only retry a read. Never resend a motor command after a timeout.
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          await UniversalBle.read(id, service, control,
+              timeout: const Duration(seconds: 4));
+          break;
+        } catch (_) {
+          if (attempt == 2) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+        }
+      }
+    } catch (e) {
       await close();
-      rethrow;
+      throw Exception('${stage}失败。旧固件请先用 USB 升级到 1.1.6，再移除系统中旧的 NAVI-S3 配对并重连。$e');
     }
   }
 

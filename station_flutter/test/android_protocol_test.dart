@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:universal_ble/universal_ble.dart' show BleDevice, BleService, BleCharacteristic;
 import 'package:navi_s3/android_link.dart';
 import 'package:navi_s3/navi_gatt.dart';
 import 'package:navi_s3/cbor.dart';
@@ -16,6 +17,13 @@ Uint8List _hex(String value) => Uint8List.fromList([
     ]);
 
 void main() {
+  test('accept connected or advertising NAVI, verify control before pairing', () {
+    expect(NaviGatt.matches(BleDevice(deviceId:'1',name:'NAVI-S3',isSystemDevice:true)),isTrue);
+    expect(NaviGatt.matches(BleDevice(deviceId:'2',name:null,services:[NaviGatt.service])),isTrue);
+    expect(NaviGatt.matches(BleDevice(deviceId:'3',name:'NAVI-S3-other')),isFalse);
+    expect(NaviGatt.hasControl([BleService(NaviGatt.service,[])]),isFalse);
+    expect(NaviGatt.hasControl([BleService(NaviGatt.service,[BleCharacteristic(NaviGatt.control,[],[])])]),isTrue);
+  });
   test('three-part firmware and legacy build numbers', () {
     expect(firmwareVersion(1, 1, 0, 0), '1.1.0');
     expect(firmwareVersion(1, 0, 9, 18), '1.0.9+18');

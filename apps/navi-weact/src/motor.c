@@ -373,6 +373,20 @@ static bool qualified(int64_t now)
 	       last_sample - high_since >= stable_ms;
 }
 
+/* Idle indication follows the same interlocks as a station start.
+ * A past stop code is not a live fault once the input recovers. */
+bool motor_can_start(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	int64_t now = k_uptime_get();
+	bool ok = ready && !reserved && !debug_mode && !target && !brake_until &&
+		  !boot_pending && now >= inhibit_until && now >= coast_until &&
+		  gpio_pin_get_dt(&run) == 0 && gpio_pin_get_dt(&key) == 0 &&
+		  gpio_pin_get_dt(&fault) == 0 && qualified(now);
+	k_mutex_unlock(&lock);
+	return ok;
+}
+
 int guard_status(int *mv, int *ms, int *elapsed, bool *resuming)
 {
 	k_mutex_lock(&lock, K_FOREVER);

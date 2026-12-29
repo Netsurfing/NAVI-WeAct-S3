@@ -36,6 +36,10 @@ static void heartbeat(void *a, void *b, void *c)
 		if (transfer) {
 			atomic_dec(&updating);
 		}
+		bool radio_hint = atomic_get(&radio_flash) > 0;
+		if (radio_hint) {
+			atomic_dec(&radio_flash);
+		}
 		bool preview = atomic_get(&direction_flash) > 0;
 		if (preview) {
 			atomic_dec(&direction_flash);
@@ -44,7 +48,7 @@ static void heartbeat(void *a, void *b, void *c)
 		if (debug && (fault || r.error)) {
 			pixel.r = phase % 4 < 2 ? 20 : 0;
 		} else if (debug && phase % 6 >= 3) {
-			/* Dark half of the direction blink, even with Wi-Fi active. */
+			/* Dark half of the direction blink, even with BLE active. */
 		} else if (debug || running || (preview && !fault && !transfer && !atomic_get(&radio_error))) {
 			int saved, speed, local;
 			if (motor_settings(&saved, &speed, &local)) {
@@ -53,20 +57,26 @@ static void heartbeat(void *a, void *b, void *c)
 				pixel.r = 18;
 				pixel.g = 6;
 			}
-		} else if (transfer && phase % 4 < 2) {
-			pixel.r = pixel.b = 14;
+		} else if (radio_hint) {
+			if (radio_active()) {
+				pixel.b = 18;
+			} else {
+				pixel.r = 18;
+			}
+		} else if (transfer) {
+			pixel.r = pixel.b = phase % 4 < 2 ? 14 : 0;
 		} else if (show) {
 			if (r.error || r.alert) {
 				pixel.r = 20;
 			} else {
 				pixel.g = pixel.b = 14;
 			}
-		} else if (fault || atomic_get(&radio_error)) {
+		} else if (atomic_get(&radio_error)) {
 			pixel.r = phase % 6 < 3 ? 16 : 0;
-		} else if (radio_active()) {
-			pixel.b = 12;
-		} else if (phase % 20 < 3) {
-			pixel.g = 10;
+		} else if (motor_can_start()) {
+			pixel.g = phase % 20 < 3 ? 10 : 0;
+		} else if (fault || r.error) {
+			pixel.r = phase % 6 < 3 ? 16 : 0;
 		}
 		int color = (pixel.r << 16) | (pixel.g << 8) | pixel.b;
 

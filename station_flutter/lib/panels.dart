@@ -977,7 +977,7 @@ extension Panels on _ScreenState {
               ('普通双击', '播放或停止测试音。'),
               ('三击', '固件 +16 起，停机后三击进入或退出调试，正转橙闪、反转白闪。'),
               ('调试中', '双击换向。电压达标后长按 0.6 秒，最高 50%，松手刹车。调试时不能用外部开关或服务站启动。'),
-              ('普通长按 2 秒', '开启或关闭 NAVI-S3 蓝牙，也可在控制台通过 USB 操作。'),
+              ('普通长按 2 秒', '切换蓝牙。蓝灯短亮表示已开，红灯短亮表示已关，约 1.8 秒后恢复电机指示。'),
               ('运行时按下', '优先停机，不触发其他动作。'),
             ])
               Padding(
@@ -1001,13 +1001,14 @@ extension Panels on _ScreenState {
               spacing: 12,
               runSpacing: 10,
               children: [
-                tag('绿闪  待机',
+                tag('绿慢闪  允许启动',
                     dark ? const Color(0xff63e4b2) : const Color(0xff087b53)),
-                tag('蓝灯  蓝牙开启',
+                tag('蓝短亮  蓝牙已开',
                     dark ? const Color(0xff82b2ff) : const Color(0xff2563dc)),
                 tag('橙灯  正转', orange),
                 tag('白灯  反转', muted),
                 tag('紫闪  写入', Colors.deepPurple),
+                tag('红短亮  蓝牙已关', red),
                 tag('红闪  故障', red),
               ],
             ),

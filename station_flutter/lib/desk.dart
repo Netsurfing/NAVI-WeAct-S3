@@ -23,7 +23,14 @@ String radioErrorText(Object? raw) => switch (raw) {
 
 class Desk extends ChangeNotifier {
   final Link link;
-  Desk({Link? client}) : link = client ?? StationLink();
+  Desk({Link? client}) : link = client ?? StationLink() {
+    final current = link;
+    if (current is StationLink) {
+      current.ble.transport.onStage = (message) {
+        if (!dead && job == 'connect') info(message);
+      };
+    }
+  }
   String port = 'BLE', note = '请选择连接方式。首次升级请使用 USB 串口。', path = '', job = '';
   List<String> ports = ['BLE'];
   Json state = {}, image = {};

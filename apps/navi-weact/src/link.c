@@ -4,6 +4,7 @@
 #include "place_led.h"
 #include "motor.h"
 #include <zephyr/app_version.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
@@ -73,7 +74,7 @@ static int save_radio_policy(bool off)
 }
 static atomic_t booting = ATOMIC_INIT(1);
 static atomic_t reply_result;
-atomic_t radio_error;
+atomic_t radio_error, radio_flash;
 
 bool radio_active(void) { return atomic_get(&active); }
 
@@ -185,7 +186,16 @@ static uint32_t pairing_code(struct bt_conn *conn)
 	return passkey;
 }
 
+static enum bt_security_err pairing_allowed(struct bt_conn *conn,
+					    const struct bt_conn_pairing_feat *const feat)
+{
+	int duty, fault;
+	return radio_active() && !motor_status(&duty, &fault) ?
+		BT_SECURITY_ERR_SUCCESS : BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
+}
+
 static struct bt_conn_auth_cb auth = {
+	.pairing_accept = pairing_allowed,
 	.app_passkey = pairing_code,
 };
 
@@ -247,19 +257,23 @@ static void on_connect(struct bt_conn *conn, uint8_t err)
 		return;
 	}
 	current = bt_conn_ref(conn);
-	answer[0] = 0;
+	strcpy(answer, "NAVI-S3");
 	atomic_inc(&generation);
 	atomic_set(&connected, 1);
 	k_mutex_unlock(&conn_lock);
-	/* Ask the central to show its passkey prompt before the first command. */
-	int rc = bt_conn_set_security(conn, BT_SECURITY_L4);
-	if (rc && rc != -EALREADY && rc != -EBUSY) {
-		bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
-	}
+	/* The central starts pairing, avoiding two simultaneous requests.
+	 * Control and SMP still require an authenticated SC connection. */
+	LOG_INF("BLE connected");
+}
+
+static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+	LOG_INF("BLE security level=%d error=%d", level, err);
 }
 
 static void on_disconnect(struct bt_conn *conn, uint8_t reason)
 {
+	LOG_INF("BLE disconnected reason=0x%02x", reason);
 	k_mutex_lock(&conn_lock, K_FOREVER);
 	if (current == conn) {
 		atomic_clear(&connected);
@@ -277,9 +291,52 @@ static void recycled(void)
 
 BT_CONN_CB_DEFINE(navi_connections) = {
 	.connected = on_connect,
+	.security_changed = security_changed,
 	.disconnected = on_disconnect,
 	.recycled = recycled,
 };
+
+static int init_ble(void)
+{
+	static bool enabled, registered;
+	int rc;
+	if (!enabled) {
+		rc = bt_enable(NULL);
+		if (rc) {
+			return rc;
+		}
+		enabled = true;
+	}
+	if (!registered) {
+		rc = bt_conn_auth_cb_register(&auth);
+		if (rc) {
+			return rc;
+		}
+		registered = true;
+	}
+	if (!initialized) {
+		rc = settings_load_subtree("bt");
+		if (rc) {
+			return rc;
+		}
+		initialized = true;
+	}
+	return 0;
+}
+
+static int replace_pin(const char *arg)
+{
+	size_t len = strlen(arg);
+	int rc = passphrase_valid((const uint8_t *)arg, len);
+	if (rc || atomic_get(&connected)) {
+		return rc ? rc : -EBUSY;
+	}
+	rc = init_ble();
+	if (!rc) {
+		rc = bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
+	}
+	return rc ? rc : password_write(arg, len);
+}
 
 static int setup_ble(bool enable)
 {
@@ -300,16 +357,9 @@ static int setup_ble(bool enable)
 		return rc;
 	}
 	passkey = strtoul(pin, NULL, 10);
-	if (!initialized) {
-		rc = bt_enable(NULL);
-		if (rc) {
-			return rc;
-		}
-		rc = bt_conn_auth_cb_register(&auth);
-		if (rc) {
-			return rc;
-		}
-		initialized = true;
+	rc = init_ble();
+	if (rc) {
+		return rc;
 	}
 	atomic_set(&active, 1);
 	rc = advertise();
@@ -440,7 +490,7 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 		if (atomic_get(&booting) || radio_active() || !motor_reserve_update()) {
 			rc = -EBUSY;
 		} else {
-			rc = password_write(arg, strlen(arg));
+			rc = replace_pin(arg);
 			motor_release_update();
 			if (!rc) {
 				atomic_clear(&radio_error);
@@ -533,6 +583,9 @@ static void server(void *a, void *b, void *c)
 			continue;
 		}
 		int rc = apply_radio(request.action);
+		if (request.action == RADIO_TOGGLE && !rc) {
+			atomic_set(&radio_flash, 18);
+		}
 		if (request.reply) {
 			atomic_set(&reply_result, rc);
 			k_sem_give(&radio_reply_sem);

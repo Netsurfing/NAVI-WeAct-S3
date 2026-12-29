@@ -55,7 +55,7 @@ struct radio_request {int action;};
 #define fs_unlink(path) (marker ? (marker=0,0) : -ENOENT)
 #define k_msgq_put(q,r,t) (queued=(r)->action,0)
 #define PSK_MAX_LEN 64
-#define password_write(...) 0
+#define replace_pin(...) 0
 #define atomic_clear(...) 0
 #define passphrase_decode(...) -1
 #define sys_rand32_get() 1

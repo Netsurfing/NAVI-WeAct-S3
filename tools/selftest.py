@@ -303,7 +303,7 @@ int simulate_motor(void) {
     }
     disarm(); boot_pending=true; run=1; voltage=2700;
     presses(6000,0); CHECK(boot_pending && pushed==4 && !awake && !actual);
-    CHECK(guard_status(&threshold,&duration,&elapsed,&waiting)==2 && waiting);
+    CHECK(guard_status(&threshold,&duration,&elapsed,&waiting)==2 && waiting && !motor_can_start());
     motor_sample(0,-EIO); clock_ms+=2000; poll_run(0);
     CHECK(guard_status(&threshold,&duration,&elapsed,&waiting)==1 && waiting);
     CHECK(!target && !awake);
@@ -324,7 +324,10 @@ int simulate_motor(void) {
     presses(4,0); CHECK(physical && !actual);
     presses(20,0); CHECK(actual==10);
     run=0; presses(1,0); CHECK(!target && !actual && !awake);
-    presses(1050,0); run=1; presses(6,0); CHECK(actual==1);
+    presses(1050,0); CHECK(motor_can_start());
+    fault=1; CHECK(!motor_can_start()); fault=0;
+    key=1; CHECK(!motor_can_start()); key=0;
+    run=1; presses(6,0); CHECK(actual==1 && !motor_can_start());
     motor_sample(0,-EIO); CHECK(!target && !actual && !awake);
     run=0; presses(6,0); CHECK(!voltage_save(0));
     CHECK(!lit && ticks==10 && percent==50);
