@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const stationVersion = '1.7.0';
+const stationVersion = '1.7.1';
 const repository = 'Netsurfing/NAVI-WeAct-S3';
 const _platform = MethodChannel('cn.navi.s3/update');
 

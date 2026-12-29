@@ -136,6 +136,7 @@ static int limit_mv, stable_ms, last_mv;
 static int64_t high_since = -1, last_sample = -1, next_step;
 static bool limiting;
 #define SAMPLE_TIMEOUT 40
+#define RISE_STEP_MS 20
 static atomic_t key_consumed;
 
 void motor_image_guard(void)
@@ -279,7 +280,7 @@ int motor_save(int packed)
 	return rc;
 }
 
-/* Packed as millivolts * 1000 + tenths of a second. */
+/* Packed as millivolts * 10 + resume flag. */
 static bool voltage_valid(int packed)
 {
 	return packed == 0 || (packed / 10 >= 100 && packed / 10 <= 10800 &&
@@ -494,8 +495,19 @@ void motor_sample(int mv, int error)
 	}
 	tick(now);
 	if (target && physical && desired_mv) {
+		/* Limit increases even on a falling supply. Never catch up missed
+		 * steps in a burst, and apply a lower calculated duty immediately. */
+		int goal = voltage_duty(mv);
+		int next = actual;
+		if (goal < actual) {
+			next = goal;
+			next_step = now + RISE_STEP_MS;
+		} else if (goal > actual && now >= next_step) {
+			next++;
+			next_step = now + RISE_STEP_MS;
+		}
 		limiting = false;
-		output_locked(voltage_duty(mv));
+		output_locked(next);
 	} else if (target) {
 		int reserve = mv - limit_mv;
 		int next = actual;
@@ -511,7 +523,7 @@ void motor_sample(int mv, int error)
 			next_step = now + 120;
 		} else if (!playing && reserve > 120 && now >= next_step && actual < target) {
 			next++;
-			next_step = now + (reserve > 250 ? 20 : 100);
+			next_step = now + (reserve > 250 ? RISE_STEP_MS : 100);
 		}
 		limiting = next < target && (reserve <= 120 || next < actual);
 		output_locked(next);
@@ -535,14 +547,9 @@ static int start_locked(int value, int64_t now, bool local)
 	origin = k_uptime_get();
 	physical = local;
 	failed = 0;
-	next_step = now + 20;
+	/* The first fresh sample after this interval starts the ramp at 1%. */
+	next_step = origin + RISE_STEP_MS;
 	target = value;
-	if (local && desired_mv) {
-		output_locked(voltage_duty(last_mv));
-		if (!target) {
-			return -EIO;
-		}
-	}
 	deadline = now + 1500;
 	return 0;
 }

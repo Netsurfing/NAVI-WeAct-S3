@@ -766,7 +766,7 @@ extension Panels on _ScreenState {
               decoration:const InputDecoration(labelText:'目标电压（V）',helperText:'0.10–10.80 V，最多两位小数'),
               onChanged:(v)=>refresh(()=>text=v.trim())),
             gap(12),
-            txt('目标电压 ÷ 母线电压决定占空比，最高 100%。达到欠压门槛立即停机。请勿超过电机额定电压。',size:13),
+            txt('目标占空比为目标电压 ÷ 母线电压，最高 100%。固件 1.1.4 起，启动和重启续行从 0% 缓升，每 20 ms 最多增加 1 个百分点。达到欠压门槛立即停机。请勿超过电机额定电压。',size:13),
             SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('重启自动续行'),
               value:resume,onChanged:(v)=>refresh(()=>resume=v)),
             if(resume) txt('上电、复位或升级后，GPIO4 若接地，首次有效电压高于门槛即可启动，跳过稳定等待。维护前断开动力。',color:red,size:13),

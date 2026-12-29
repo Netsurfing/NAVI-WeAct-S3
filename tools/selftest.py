@@ -284,10 +284,25 @@ int simulate_motor(void) {
     CHECK(voltage_save(40002)<0 && voltage_save(108011)<0);
     CHECK(voltage_duty(8000)==50 && voltage_duty(6000)==67 && voltage_duty(3500)==100);
     configure_guard(2700100); boot_pending=true; boot_until=clock_ms+500;
-    run=1; voltage=8000; presses(5,0); CHECK(physical && actual==50);
-    voltage=3500; presses(1,0); CHECK(actual==100);
+    run=1; voltage=8000; presses(5,0); CHECK(physical && actual==0);
+    for(int step=1;step<=50;step++) {
+        presses(1,0); CHECK(actual==step);
+        presses(1,0); CHECK(actual==step);
+    }
+    presses(4,0); CHECK(actual==50);
+    voltage=3500; presses(1,0); CHECK(actual==51);
+    presses(98,0); CHECK(actual==100);
+    voltage=8000; presses(1,0); CHECK(actual==50);
+    voltage=3500; presses(1,0); CHECK(actual==50);
+    presses(1,0); CHECK(actual==51);
     voltage=2700; presses(1,0); CHECK(!target && !awake);
-    voltage=8000; presses(100,0); CHECK(!target);
+    voltage=8000; presses(1050,0); CHECK(!target);
+    run=0; presses(6,0); voltage=3500; run=1;
+    presses(4,0); CHECK(physical && !actual);
+    presses(20,0); CHECK(actual==10);
+    run=0; presses(1,0); CHECK(!target && !actual && !awake);
+    presses(1050,0); run=1; presses(6,0); CHECK(actual==1);
+    motor_sample(0,-EIO); CHECK(!target && !actual && !awake);
     run=0; presses(6,0); CHECK(!voltage_save(0));
     CHECK(!lit && ticks==10 && percent==50);
     place_led_hit(); CHECK(lit && led_pulse==500000);
