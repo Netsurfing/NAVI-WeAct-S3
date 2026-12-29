@@ -249,6 +249,23 @@ void main() {
       }
     });
   }
+  testWidgets('pending resume is visible and can be stopped', (t) async {
+    t.view.physicalSize = const Size(1200, 790);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client: link);
+    await t.pumpWidget(Navi(model: d));
+    await d.request('connect','COM19');
+    d.change(() => d.state.addAll({'guard':2,'resume_wait':true}));
+    await t.pumpAndSettle();
+    expect(find.textContaining('续行等待中'), findsOneWidget);
+    await t.ensureVisible(find.text('停止').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('停止').first);
+    await t.pumpAndSettle();
+    expect(link.calls.last,'stop');
+    expect(find.textContaining('续行等待中'), findsNothing);
+  });
   testWidgets('save voltage threshold and duration without starting', (t) async {
     t.view.physicalSize = const Size(1200, 790);
     t.view.devicePixelRatio = 1;

@@ -90,7 +90,6 @@ static K_MUTEX_DEFINE(lock);
 static bool ready, reserved;
 static int desired_mv;
 static bool resume_enabled, boot_pending;
-static int64_t boot_until;
 static bool reverse, physical, armed, pending;
 static int saved_dir, saved_speed, released, pushed;
 static int64_t coast_until, brake_until;
@@ -374,10 +373,11 @@ static bool qualified(int64_t now)
 	       last_sample - high_since >= stable_ms;
 }
 
-int guard_status(int *mv, int *ms, int *elapsed)
+int guard_status(int *mv, int *ms, int *elapsed, bool *resuming)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	int64_t now = k_uptime_get();
+	*resuming = boot_pending;
 	*mv = limit_mv;
 	*ms = stable_ms;
 	*elapsed = high_since < 0 || !fresh(now) ? 0 :
@@ -478,9 +478,6 @@ void motor_sample(int mv, int error)
 	k_mutex_lock(&lock, K_FOREVER);
 	int64_t now = k_uptime_get();
 	bool gap = !fresh(now);
-	if (boot_pending && (error || mv <= limit_mv)) {
-		disarm();
-	}
 	int drop = gap ? 0 : last_mv - mv;
 	if (gap || error || !limit_mv || mv <= limit_mv) {
 		high_since = -1;
@@ -562,9 +559,12 @@ static void poll_run(int down)
 	    (!saved_speed && !desired_mv) || pressed < 0 || gpio_pin_get_dt(&fault)) {
 		disarm();
 	} else if (boot_pending && pressed) {
-		if (now >= boot_until || (fresh(now) && last_mv <= limit_mv)) {
-			disarm();
-		} else if (++pushed >= 4 && fresh(now) && limit_mv && last_mv > limit_mv) {
+		/* Remain asleep through low or missing samples while RUN stays
+		 * asserted. Saturate the debounce counter for indefinite waits. */
+		if (pushed < 4) {
+			pushed++;
+		}
+		if (pushed == 4 && fresh(now) && limit_mv && last_mv > limit_mv) {
 			start_locked(100, now, true);
 		}
 	} else if (!pressed) {
@@ -700,7 +700,6 @@ static void monitor(void *a, void *b, void *c)
 		resume_enabled = voltage % 10;
 	}
 	boot_pending = boot_run && resume_enabled && desired_mv && limit_mv;
-	boot_until = k_uptime_get() + 500;
 	k_mutex_unlock(&lock);
 	int held = 0, gap = 0, clicks = 0;
 	bool consumed = true;

@@ -347,7 +347,8 @@ extension Panels on _ScreenState {
     final dir = d.state['dir'] as int?;
     final direction = dir == 1 ? '反转' : '正转';
     final debug = d.state['debug'] == true;
-    final idle = d.ready && !d.active && !debug;
+    final waiting = d.state['resume_wait'] == true;
+    final idle = d.ready && !d.active && !debug && !waiting;
     final guard = d.state['guard'] as int?;
     final stable = d.state['stable_ms'] as int? ?? 0;
     final elapsed = d.state['elapsed_ms'] as int? ?? 0;
@@ -536,7 +537,11 @@ extension Panels on _ScreenState {
                 : guard == 4
                     ? teal
                     : orange),
-        if (stable > 0) ...[
+        if (waiting) ...[
+          gap(8),
+          txt('续行等待中 · 电压高于门槛后将自动缓启动',color:orange,weight:FontWeight.w600),
+          txt('松开 RUN、按 KEY 或点停止可取消本次续行。',size:12,color:muted),
+        ] else if (stable > 0) ...[
           gap(8),
           LinearProgressIndicator(value: (elapsed / stable).clamp(0.0, 1.0)),
           gap(6),
@@ -786,7 +791,7 @@ extension Panels on _ScreenState {
             txt('目标占空比为目标电压 ÷ 母线电压，最高 100%。固件 1.1.4 起，启动和重启续行从 0% 缓升，每 20 ms 最多增加 1 个百分点。达到欠压门槛立即停机。请勿超过电机额定电压。',size:13),
             SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('重启自动续行'),
               value:resume,onChanged:(v)=>refresh(()=>resume=v)),
-            if(resume) txt('上电、复位或升级后，GPIO4 若接地，首次有效电压高于门槛即可启动，跳过稳定等待。维护前断开动力。',color:red,size:13),
+            if(resume) txt('固件 1.1.5 起，上电时 GPIO4 持续接地将一直等待有效电压，超过门槛即缓启动，跳过稳定计时。维护前断开动力。',color:red,size:13),
           ])),
           actions:[
             TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
@@ -796,7 +801,7 @@ extension Panels on _ScreenState {
           ]);
       }));
     if(result==null || !mounted || !d.ready || d.active) return;
-    if(result.isOdd && !await confirm('启用重启自动续行','确认 RUN 接地时，上电和复位均允许自动启动电机？','确认启用')) return;
+    if(result.isOdd && !await confirm('启用重启自动续行','确认上电或复位时 RUN 持续接地，即使等待很久，电压恢复后仍允许自动缓启动？','确认启用')) return;
     if(mounted && d.ready && !d.active) await d.request('volts','$result');
   }
 

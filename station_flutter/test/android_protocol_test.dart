@@ -35,11 +35,12 @@ void main() {
     await d.request('radio','off');
     expect(d.online,false);
     await d.request('connect','BLE');
-    server.prefix = 'B 0 E 0 L ';
+    server.prefix = 'R 1 B 0 E 0 L ';
     await d.request('radio','disable');
     expect(d.online,false);
     await d.request('connect','BLE');
     expect(d.state['ble_auto'],0);
+    expect(d.state['resume_wait'],true);
     server.prefix = 'B 1 E 0 L ';
     await d.request('radio','auto');
     expect(d.online,true);

@@ -479,11 +479,12 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 	int saved, speed, local;
 	int dir = motor_settings(&saved, &speed, &local);
 	int threshold, duration, elapsed;
-	int guard = guard_status(&threshold, &duration, &elapsed);
+	bool resuming;
+	int guard = guard_status(&threshold, &duration, &elapsed, &resuming);
 	int ticks, percent, on;
 	int led_rc = place_led_status(&ticks, &percent, &on);
-	snprintk(out, size, "B %d E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 !atomic_get(&persist_off), voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
+	snprintk(out, size, "R %d B %d E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 resuming, !atomic_get(&persist_off), voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wireless && peer == challenge_peer ? challenge : 0);
 	return rc;
@@ -503,7 +504,7 @@ SHELL_CMD_ARG_REGISTER(s3, NULL,
 static void server(void *a, void *b, void *c)
 {
 	struct radio_request request;
-	/* Give RUN its boot window first. Reserving the motor here would
+	/* Let RUN initialize first. Reserving the motor here would
 	 * disarm a held switch or reject BLE when the vehicle resumes. */
 	k_msleep(550);
 	int startup_rc = load_radio_policy();

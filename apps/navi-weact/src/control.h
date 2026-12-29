@@ -9,7 +9,7 @@ void motor_sample(int mv, int error);
 int voltage_save(int packed);
 int voltage_setting(void);
 int guard_save(int packed);
-int guard_status(int *mv, int *ms, int *elapsed);
+int guard_status(int *mv, int *ms, int *elapsed, bool *resuming);
 int motor_save(int packed);
 int motor_settings(int *saved, int *speed, int *local);
 extern atomic_t direction_flash;

@@ -90,6 +90,8 @@ class TestBench(unittest.TestCase):
         for flag in [0,1]:
             self.assertEqual(station.decode(f'B {flag} E 0 L '.encode()+FRAME).ble_auto,flag)
         self.assertFalse(hasattr(station.decode(FRAME),'ble_auto'))
+        self.assertTrue(station.decode(b'R 1 B 0 E 0 L '+FRAME).resume_wait)
+        self.assertFalse(station.decode(FRAME).resume_wait)
         with self.assertRaises(ValueError):
             bridge.handle('radio', 'toggle')
         bridge.link.usb = None

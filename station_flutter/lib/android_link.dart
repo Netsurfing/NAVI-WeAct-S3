@@ -183,6 +183,7 @@ Json? parseStateDatagram(List<int> data) {
   if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
     result['debug'] = text.contains('D 1 P ');
   }
+  result['resume_wait'] = text.contains('R 1 B ');
   final policy = RegExp(r'B ([01]) E ').firstMatch(text);
   if (policy != null) result['ble_auto'] = int.parse(policy.group(1)!);
   final volts = RegExp(r'E ([0-9]{1,6}) L ').firstMatch(text);
