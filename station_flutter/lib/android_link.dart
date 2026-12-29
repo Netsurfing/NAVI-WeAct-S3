@@ -5,26 +5,42 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'firmware_image.dart';
+import 'navi_gatt.dart';
 import 'link.dart';
 import 'mcumgr.dart';
 
-/// Android companion transport. The phone joins the board's WPA2 hotspot and
-/// talks directly to the ESP32-S3 over UDP; no desktop helper is involved.
-class AndroidLink extends Link {
-  AndroidLink({
-    InternetAddress? host,
-    this.debugPort = 8833,
-    this.upgradePort = 1337,
-    this.timeout = const Duration(milliseconds: 900),
-    this.attempts = 2,
-  }) : host = host ?? InternetAddress('192.168.47.1');
+class StationLink extends Link {
+  final ble = BleLink();
+  bool wireless = false;
 
-  final InternetAddress host;
-  final int debugPort;
-  final int upgradePort;
-  final Duration timeout;
-  final int attempts;
-  bool _admin = false;
+  @override
+  Future<Json> call(String op, String arg, ValueChanged<int> progress, {Uint8List? bytes}) async {
+    if (op == 'connect') wireless = arg == 'BLE';
+    if (op == 'ports' && Platform.isAndroid) return {'ports': <String>[]};
+    if (op == 'verify' && !Platform.isAndroid) {
+      final result = await super.call(op,arg,progress);
+      await ble.call(op,arg,progress,bytes: await File(arg).readAsBytes());
+      return result;
+    }
+    if ((wireless || Platform.isAndroid) && op != 'ports') {
+      return ble.call(op,arg,progress,bytes:bytes);
+    }
+    return super.call(op,arg,progress,bytes:bytes);
+  }
+
+  @override
+  void dispose() {
+    ble.dispose();
+    super.dispose();
+  }
+}
+
+class BleLink extends Link {
+  BleLink({NaviGatt? transport}) : transport = transport ?? NaviGatt();
+  final NaviGatt transport;
+  @override
+  void dispose() => unawaited(transport.close());
+
   VerifiedImage? _selected;
   String? _selectedName;
 
@@ -45,7 +61,7 @@ class AndroidLink extends Link {
   }) async {
     if (op == 'ports') return {'ports': <String>[]};
     if (op == 'close') {
-      await _ask('stop');
+      try { await _ask('stop'); } finally { await transport.close(); }
       return {};
     }
     if (op == 'verify') {
@@ -56,33 +72,29 @@ class AndroidLink extends Link {
       return {'hash': image.hash, 'size': image.size, 'version': image.version};
     }
     if (op == 'info' || op == 'test' || op == 'confirm') {
-      final client = McumgrClient(host, port: upgradePort);
-      if (op == 'info') return {'message': await client.status()};
-      final image = _image;
-      if (_selectedName == null) {
-        throw const FormatException('请重新选择升级镜像');
+      try {
+        final client = McumgrClient(transport.exchange);
+        if (op == 'info') return {'message':await client.status()};
+        if (_selectedName == null) throw const FormatException('请重新选择升级镜像');
+        return {'message': op == 'test' ? await client.trial(_image,progress) : await client.confirm(_image)};
+      } finally {
+        await transport.close();
       }
-      return {
-        'message': op == 'test'
-            ? await client.trial(image, progress)
-            : await client.confirm(image),
-      };
-    }
-    if ((op == 'pair' || op == 'radio') && !_admin) {
-      throw Exception('此操作只能通过 USB 桌面服务站完成');
     }
     if (op == 'connect') {
-      if (arg != 'Wi-Fi') throw Exception('移动服务站仅支持 Wi-Fi 连接');
-      final state = await _ask('status');
-      _admin = state['admin'] == true;
-      return {'state': state, 'legacy': state['version'] == '1.0.9+6'};
+      if (arg != 'BLE') throw Exception('请选择 BLE');
+      await transport.open();
+      try {
+        final state = await _ask('status');
+        return {'state':state,'legacy':false};
+      } catch (_) {
+        await transport.close();
+        rethrow;
+      }
     }
     String cmd;
-    if (op == 'pair' && RegExp(r'^[ -~]{8,63}$').hasMatch(arg)) {
-      cmd =
-          'pairhex ${arg.codeUnits.map((c) => c.toRadixString(16).padLeft(2, '0')).join()}';
-    } else if (op == 'radio' && arg == 'off') {
-      cmd = 'radio off';
+    if (op == 'volts' && RegExp(r'^[0-9]{1,6}$').hasMatch(arg)) {
+      cmd = 'volts $arg';
     } else if ((op == 'replay' || op == 'renew') &&
         RegExp(r'^[0-9a-fA-F]{1,8}$').hasMatch(arg) &&
         int.parse(arg, radix: 16) != 0) {
@@ -114,51 +126,17 @@ class AndroidLink extends Link {
     } else {
       throw Exception('不支持的操作');
     }
-    final state = await _ask(cmd);
-    return {
-      'state': state,
-      'key': op == 'pair' && state['rc'] == 0 ? arg : null,
-    };
+    return {'state': await _ask(cmd)};
   }
 
   Future<Json> _ask(String cmd) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    final reply = Completer<Json>();
-    late final StreamSubscription<RawSocketEvent> subscription;
-    subscription = socket.listen((event) {
-      if (event != RawSocketEvent.read || reply.isCompleted) return;
-      while (true) {
-        final datagram = socket.receive();
-        if (datagram == null) break;
-        if (datagram.address != host || datagram.port != debugPort) continue;
-        final state = parseStateDatagram(datagram.data);
-        if (state != null && !reply.isCompleted) reply.complete(state);
-      }
-    });
     try {
-      final single = cmd.startsWith('start ') ||
-          cmd.startsWith('replay ') || cmd.startsWith('renew ') ||
-          cmd == 'tone' ||
-          cmd.startsWith('pairhex ') ||
-          cmd == 'radio off';
-      final payload = utf8.encode(cmd);
-      for (var attempt = 0;
-          attempt < (single ? 1 : attempts) && !reply.isCompleted;
-          attempt++) {
-        final sent = socket.send(payload, host, debugPort);
-        if (sent != payload.length) {
-          throw const SocketException('无法发送设备调试数据包');
-        }
-        try {
-          return await reply.future.timeout(timeout);
-        } on TimeoutException {
-          if (attempt + 1 == attempts || single) rethrow;
-        }
-      }
-      return await reply.future;
-    } finally {
-      await subscription.cancel();
-      socket.close();
+      final state = parseStateDatagram(await transport.command(cmd));
+      if (state == null) throw const FormatException('蓝牙状态不完整');
+      return state;
+    } catch (_) {
+      await transport.close();
+      rethrow;
     }
   }
 }
@@ -175,8 +153,8 @@ const _stateKeys = [
   'alert',
   'shunt',
   'volume',
-  'wifi',
-  'ap_error',
+  'ble',
+  'ble_error',
 ];
 
 Json? parseStateDatagram(List<int> data) {
@@ -198,6 +176,8 @@ Json? parseStateDatagram(List<int> data) {
   if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
     result['debug'] = text.contains('D 1 P ');
   }
+  final volts = RegExp(r'E ([0-9]{1,6}) L ').firstMatch(text);
+  if (volts != null) result['volts'] = int.parse(volts.group(1)!);
   final led = RegExp(r'L ([0-9]{1,5}) (100|[0-9]{1,2}) ([01]) (-?[0-9]{1,5}) D ').firstMatch(text);
   if (led != null && int.parse(led.group(1)!) <= 36001) {
     const keys = ['led_ticks', 'led_brightness', 'led_on', 'led_error'];

@@ -203,6 +203,11 @@ static void on_connect(struct bt_conn *conn, uint8_t err)
 	atomic_inc(&generation);
 	atomic_set(&connected, 1);
 	k_mutex_unlock(&conn_lock);
+	/* Ask the central to show its passkey prompt before the first command. */
+	int rc = bt_conn_set_security(conn, BT_SECURITY_L4);
+	if (rc && rc != -EALREADY && rc != -EBUSY) {
+		bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
+	}
 }
 
 static void on_disconnect(struct bt_conn *conn, uint8_t reason)

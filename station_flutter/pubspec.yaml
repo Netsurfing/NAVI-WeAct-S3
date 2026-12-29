@@ -1,12 +1,13 @@
 name: navi_s3
 description: NAVI S3 Windows and Android service station
 publish_to: none
-version: 1.6.3+12
+version: 1.7.0+13
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
   flutter:
     sdk: flutter
+  universal_ble: 3.5.2
   crypto: ^3.0.7
   file_selector: ^1.1.0
 dev_dependencies:

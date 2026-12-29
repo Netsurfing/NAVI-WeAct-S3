@@ -8,19 +8,8 @@ import sys
 from types import SimpleNamespace
 
 from serial.tools import list_ports
-from s3_link import AP, Link
+from s3_link import Link
 import update
-
-
-def passphrase_hex(text):
-    """Encode a WPA2 ASCII passphrase for the firmware's pairhex command."""
-    try:
-        raw = text.encode('ascii')
-    except (AttributeError, UnicodeEncodeError):
-        raise ValueError('密码仅支持 8–63 位 ASCII 可见字符') from None
-    if not 8 <= len(raw) <= 63 or any(c < 0x20 or c > 0x7E for c in raw):
-        raise ValueError('密码仅支持 8–63 位 ASCII 可见字符')
-    return raw.hex()
 
 
 class Bridge:
@@ -47,9 +36,9 @@ class Bridge:
             self.close()
             return {}
         if op == 'connect':
-            if self.link or (arg != 'Wi-Fi' and arg not in self.handle('ports')['ports']):
+            if self.link or arg not in self.handle('ports')['ports']:
                 raise ValueError('请刷新并选择可用接口')
-            self.link = Link(AP if arg == 'Wi-Fi' else arg)
+            self.link = Link(arg)
             if self.link.legacy:
                 return dict(legacy=True)
             op = 'status'
@@ -72,17 +61,16 @@ class Bridge:
         if self.link.legacy:
             raise ValueError('旧版仅支持升级')
         key = None
-        remote = getattr(self, 'admin', False) and not self.link.usb
-        if op == 'pair' and (self.link.usb or remote):
-            cmd = 'pairhex ' + passphrase_hex(arg)
+        if op == 'pair' and self.link.usb and re.fullmatch('[0-9]{6}', arg):
+            cmd = 'pin ' + arg
             key = arg
-        elif op == 'radio' and ((self.link.usb and arg in ('on', 'off')) or (remote and arg == 'off')):
+        elif op == 'volts' and re.fullmatch('[0-9]{1,6}', arg) and (
+                arg == '0' or (1000 <= int(arg) <= 108001 and arg[-1] in '01')):
+            cmd = 'volts ' + arg
+        elif op == 'radio' and self.link.usb and arg in ('on', 'off'):
             cmd = 'radio ' + arg
         elif op in ('replay', 'renew') and self.link.usb and not arg:
             cmd = op
-        elif (op in ('replay', 'renew') and not self.link.usb and
-              re.fullmatch('[0-9a-fA-F]{1,8}', arg) and int(arg, 16)):
-            cmd = op + ' ' + arg
         elif op in ('status', 'stop', 'tone'):
             cmd = op
         elif op == 'led' and (arg in ('test', 'off') or (
@@ -95,11 +83,6 @@ class Bridge:
         else:
             raise ValueError('不支持的操作')
         state = self.link.ask(cmd)
-        self.admin = getattr(state, 'admin', False)
-        if remote and cmd == 'radio off' and not state.rc:
-            self.link.close()
-            self.link = None
-            self.admin = False
         return dict(state=vars(state), key=key if not state.rc else None)
 
 

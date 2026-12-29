@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navi_s3/android_link.dart';
+import 'package:navi_s3/navi_gatt.dart';
 import 'package:navi_s3/cbor.dart';
 import 'package:navi_s3/desk.dart';
 import 'package:navi_s3/firmware_image.dart';
@@ -23,12 +24,12 @@ void main() {
     );
     expect(state!['version'], '1.1.0');
   });
-  test('place LED status and commands over Wi-Fi', () async {
+  test('place LED status and commands over BLE', () async {
     final server = await _DebugServer.start();
     addTearDown(server.close);
     server.prefix = 'L 36001 90 1 0 D 0 P 1 V 7200 1000 1000 4 M 0 0 50 0 ';
-    final link = AndroidLink(host: InternetAddress.loopbackIPv4, debugPort: server.port);
-    final state = (await link.call('connect', 'Wi-Fi', (_) {}))['state'];
+    final link = BleLink(transport:server);
+    final state = (await link.call('connect', 'BLE', (_) {}))['state'];
     expect(state['led_ticks'], 36001);
     expect(state['led_brightness'], 90);
     expect(state['led_on'], 1);
@@ -47,13 +48,13 @@ void main() {
     addTearDown(server.close);
     server.prefix = 'D 1 P 1 V 7200 1000 1000 4 M 0 0 50 0 ';
     final link =
-        AndroidLink(host: InternetAddress.loopbackIPv4, debugPort: server.port);
-    final connection = await link.call('connect', 'Wi-Fi', (_) {});
+        BleLink(transport:server);
+    final connection = await link.call('connect', 'BLE', (_) {});
     expect(connection['state']['debug'], isTrue);
-    await link.call('pair', '12345678', (_) {});
-    expect(server.commands.last, 'pairhex 3132333435363738');
-    await link.call('radio', 'off', (_) {});
-    expect(server.commands.last, 'radio off');
+    await expectLater(link.call('pair','123456',(_){}),throwsException);
+    await expectLater(link.call('radio','off',(_){}),throwsException);
+    await link.call('volts','40001',(_){});
+    expect(server.commands.last,'volts 40001');
   });
   test('Zephyr CBOR containers', () {
     expect(Cbor.decode(_hex('bf66696d616765739fbf64736c6f7400ffffff')), {
@@ -108,7 +109,7 @@ void main() {
     expect(state['mv'], 7100);
     expect(state['ma'], -122);
     expect(state['shunt'], 100);
-    expect(state['ap_error'], 0);
+    expect(state['ble_error'], 0);
     expect(state['nonce'], 'cafe');
     expect(parseStateDatagram('noise S3 1 END'.codeUnits), isNull);
     expect(
@@ -159,16 +160,15 @@ void main() {
     );
   });
 
-  test('Android Wi-Fi replay uses a fresh challenge, renews and stops', () async {
+  test('Android BLE replay uses a fresh challenge, renews and stops', () async {
     final server = await _DebugServer.start();
-    server.version = '1.1.2';
+    server.version = '1.1.3';
     server.prefix = 'D 0 P 1 V 7000 2000 2000 4 M 0 0 25 0 ';
-    final link = AndroidLink(host: InternetAddress.loopbackIPv4,
-        debugPort: server.port, timeout: const Duration(milliseconds: 300));
+    final link = BleLink(transport:server);
     final d = Desk(client: link);
     addTearDown(server.close);
     addTearDown(d.dispose);
-    await d.request('connect', 'Wi-Fi');
+    await d.request('connect', 'BLE');
     expect(d.canReplay, true);
     await d.request('replay');
     expect(d.replaying, true);
@@ -187,24 +187,19 @@ void main() {
     expect(d.online, false);
   });
 
-  test('AndroidLink answers UDP debug protocol and challenges start', () async {
+  test('BleLink answers GATT debug protocol and challenges start', () async {
     final server = await _DebugServer.start();
-    final link = AndroidLink(
-      host: InternetAddress.loopbackIPv4,
-      debugPort: server.port,
-      timeout: const Duration(milliseconds: 400),
-      attempts: 1,
-    );
+    final link = BleLink(transport:server);
     addTearDown(() async {
       link.dispose();
       await server.close();
     });
     expect(await link.call('ports', '', (_) {}), {'ports': <String>[]});
-    final connected = await link.call('connect', 'Wi-Fi', (_) {});
+    final connected = await link.call('connect', 'BLE', (_) {});
     expect(connected['legacy'], false);
     final initial = connected['state'] as Map;
     expect(initial['version'], '1.0.9+11');
-    expect(initial['wifi'], 1);
+    expect(initial['ble'], 1);
 
     final started = await link.call('start', '15', (_) {});
     expect((started['state'] as Map)['duty'], 13);
@@ -214,7 +209,7 @@ void main() {
     expect(server.commands.last, 'stop');
     await expectLater(
       link.call('pair', '12345678', (_) {}),
-      throwsA(predicate((e) => '$e'.contains('USB'))),
+      throwsException,
     );
   });
 
@@ -231,8 +226,7 @@ void main() {
     final server = await _FakeSmpServer.start(bufSize: 512);
     addTearDown(server.close);
     final client = McumgrClient(
-      InternetAddress.loopbackIPv4,
-      port: server.port,
+      server.exchange,
       timeout: const Duration(seconds: 3),
     );
     final progress = <int>[];
@@ -254,8 +248,7 @@ void main() {
     );
     addTearDown(confirmServer.close);
     final confirmClient = McumgrClient(
-      InternetAddress.loopbackIPv4,
-      port: confirmServer.port,
+      confirmServer.exchange,
       timeout: const Duration(seconds: 3),
     );
     expect(await confirmClient.confirm(image), 'Confirmed.');
@@ -263,45 +256,21 @@ void main() {
   });
 }
 
-class _DebugServer {
-  _DebugServer(this.socket, this._subscription);
-  final RawDatagramSocket socket;
-  final StreamSubscription<RawSocketEvent> _subscription;
+class _DebugServer extends NaviGatt {
+  final commands = <String>[];
   String prefix = '', version = '1.0.9+11';
   bool dropReplay = false;
-  final commands = <String>[];
-
-  int get port => socket.port;
-
-  static Future<_DebugServer> start() async {
-    final socket = await RawDatagramSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-    );
-    late _DebugServer server;
-    final subscription = socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      while (true) {
-        final datagram = socket.receive();
-        if (datagram == null) break;
-        final command = String.fromCharCodes(datagram.data);
-        server.commands.add(command);
-        if (server.dropReplay && command.startsWith('replay ')) continue;
-        final target = command.startsWith('start ') ||
-                command == 'replay cafe' || command == 'renew cafe' ? 15 : 0;
-        final reply =
-            'S3 ${server.version} 0 $target 13 0 0 7100 -122 -866 0 100 55 1 0 cafe END';
-        socket.send(
-            (server.prefix + reply).codeUnits, datagram.address, datagram.port);
-      }
-    });
-    server = _DebugServer(socket, subscription);
-    return server;
-  }
-
-  Future<void> close() async {
-    await _subscription.cancel();
-    socket.close();
+  static Future<_DebugServer> start() async => _DebugServer();
+  @override
+  Future<void> open() async {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<Uint8List> command(String value) async {
+    commands.add(value);
+    if(dropReplay && value.startsWith('replay ')) throw TimeoutException('dropped');
+    final target = ['replay','renew','start'].contains(value.split(' ').first) ? 15 : 0;
+    return Uint8List.fromList(('${prefix}S3 $version 0 $target 13 0 0 7100 -122 -866 0 100 55 1 0 cafe END').codeUnits);
   }
 }
 
@@ -325,7 +294,22 @@ class _FakeSmpServer {
   final frameLengths = <int>[];
   bool resetRequested = false;
 
-  int get port => socket.port;
+  Future<Uint8List> exchange(Uint8List data,Duration timeout) async {
+    final client=await RawDatagramSocket.bind(InternetAddress.loopbackIPv4,0);
+    final received=BytesBuilder();
+    try {
+      client.send(data,InternetAddress.loopbackIPv4,socket.port);
+      await for(final event in client.timeout(timeout)) {
+        if(event!=RawSocketEvent.read) continue;
+        final part=client.receive();
+        if(part==null) continue;
+        received.add(part.data);
+        final bytes=received.toBytes();
+        if(bytes.length>=8 && bytes.length>=8+(bytes[2]<<8)+bytes[3]) return bytes;
+      }
+      throw StateError('closed');
+    } finally { client.close(); }
+  }
 
   static Future<_FakeSmpServer> start({
     required int bufSize,

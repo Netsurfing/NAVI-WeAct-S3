@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -66,17 +65,10 @@ class ImageStates {
 }
 
 class McumgrClient {
-  McumgrClient(
-    this.host, {
-    this.port = 1337,
-    this.timeout = const Duration(seconds: 10),
-    this.mtu = 1024,
-  });
+  McumgrClient(this.exchange, {this.timeout = const Duration(seconds: 10)});
 
-  final InternetAddress host;
-  final int port;
+  final Future<Uint8List> Function(Uint8List, Duration) exchange;
   final Duration timeout;
-  final int mtu;
   int _sequence = 255;
   int _maxPayload = 996;
 
@@ -93,11 +85,11 @@ class McumgrClient {
       );
       final bufferSize = response['buf_size'];
       if (bufferSize is int && bufferSize > 0) {
-        _maxPayload = math.min(mtu - 28, bufferSize);
+        _maxPayload = math.min(996, bufferSize);
       }
     } on TimeoutException {
       // Parameters are an optimization. Older MCUmgr servers can still use
-      // the conservative IPv4/UDP payload cap.
+      // the conservative SMP payload cap.
     } on SmpException {
       // Treat an unsupported parameter command the same way as smpclient.
     }
@@ -275,38 +267,11 @@ class McumgrClient {
     Duration? timeout,
   }) async {
     final deadline = timeout ?? this.timeout;
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    final response = Completer<Uint8List>();
-    final received = BytesBuilder(copy: false);
-    late final StreamSubscription<RawSocketEvent> subscription;
-    subscription = socket.listen((event) {
-      if (event != RawSocketEvent.read || response.isCompleted) return;
-      while (true) {
-        final datagram = socket.receive();
-        if (datagram == null) break;
-        if (datagram.address != host || datagram.port != port) continue;
-        received.add(datagram.data);
-        final bytes = received.toBytes();
-        if (bytes.length < _smpHeaderLength) {
-          // Keep accumulating. BytesBuilder cannot be reset from toBytes(),
-          // so a second small datagram is rebuilt below when needed.
-          continue;
-        }
-        final total = _smpHeaderLength + ((bytes[2] << 8) | bytes[3]);
-        if (bytes.length >= total) {
-          if (!response.isCompleted) {
-            response.complete(Uint8List.sublistView(bytes, 0, total));
-          }
-          return;
-        }
-      }
-    });
     try {
-      final sent = socket.send(frame, host, port);
-      if (sent != frame.length) {
-        throw const SmpException('无法发送 MCUmgr UDP 数据包');
+      final packet = await exchange(frame, deadline).timeout(deadline);
+      if (packet.length < 8 || packet.length != 8 + (packet[2] << 8) + packet[3]) {
+        throw const SmpException('MCUmgr 响应长度错误');
       }
-      final packet = await response.future.timeout(deadline);
       final responseSequence = packet[6];
       final expectedSequence = frame[6];
       if (responseSequence != expectedSequence) {
@@ -354,9 +319,6 @@ class McumgrClient {
       return map;
     } on TimeoutException {
       throw TimeoutException('等待 MCUmgr 响应超时', deadline);
-    } finally {
-      await subscription.cancel();
-      socket.close();
     }
   }
 

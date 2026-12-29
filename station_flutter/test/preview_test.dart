@@ -33,12 +33,12 @@ void main() {
       }
     });
     final d = Desk(client: Mock());
-    await d.request('connect', 'Wi-Fi');
+    await d.request('connect', 'BLE');
     d.note = '界面预览  ·  模拟数据';
     d.state.addAll({
       'duty': 35,
       'target': 35,
-      'wifi': 1,
+      'ble': 1,
       'admin': true,
       'debug': false,
       'version': '1.0.9+16',

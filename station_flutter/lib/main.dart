@@ -236,23 +236,19 @@ class _ScreenState extends State<Screen> {
       builder: (_) => const _PasswordDialog(),
     );
     if (!mounted || password == null) return;
-    if (d.port == 'Wi-Fi' &&
-        !await confirm(
-            '授权修改密码', '请短按板载 KEY 一次，等 1 秒后，在 15 秒内确认。新密码在下次开启热点时生效。', '确认写入'))
-      return;
     final saved = await d.request('pair', password);
     if (!mounted || saved == null) return;
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('NAVI-S3 热点密码'),
+        title: const Text('NAVI-S3 蓝牙配对码'),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              txt('新密码已写入开发板，请立即记录。连接 Wi-Fi 时输入下面这串密码。', color: muted),
+              txt('配对码已写入开发板。请记录并在系统蓝牙配对时输入。', color: muted),
               gap(14),
               Container(
                 padding: const EdgeInsets.all(14),
@@ -275,7 +271,7 @@ class _ScreenState extends State<Screen> {
           ),
         ),
         actions: [
-          btn('复制密码', Icons.copy_rounded, () {
+          btn('复制配对码', Icons.copy_rounded, () {
             Clipboard.setData(ClipboardData(text: saved));
             Navigator.pop(ctx);
           }),
@@ -406,12 +402,12 @@ class _ScreenState extends State<Screen> {
                             child: Row(
                               children: [
                                 Icon(
-                                  p == 'Wi-Fi' ? Icons.wifi : Icons.usb_rounded,
+                                  p == 'BLE' ? Icons.bluetooth : Icons.usb_rounded,
                                   size: 18,
                                   color: muted,
                                 ),
                                 gap(9),
-                                txt(p == 'Wi-Fi' ? 'Wi-Fi   NAVI-S3' : p),
+                                txt(p == 'BLE' ? 'BLE   NAVI-S3' : p),
                                 gap(10),
                               ],
                             ),
@@ -527,10 +523,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
 
   void generate() {
     final random = math.Random.secure();
-    final value = List.generate(
-      12,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+    final value = random.nextInt(1000000).toString().padLeft(6,'0');
     input.value = TextEditingValue(
       text: value,
       selection: TextSelection.collapsed(offset: value.length),
@@ -543,7 +536,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
     final value = input.text;
     final issue = passphraseIssue(value);
     return AlertDialog(
-      title: const Text('设置热点密码'),
+      title: const Text('设置蓝牙配对码'),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),
         child: SingleChildScrollView(
@@ -552,7 +545,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               txt(
-                '输入自己的 WPA2 密码，将替换板上原密码。密码区分大小写，NAVI-S3 热点下次开启时生效。',
+                '输入 6 位数字。请勿使用容易猜到的配对码，更改后在系统中移除旧配对。',
                 size: 14,
                 color: muted,
               ),
@@ -564,13 +557,14 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                 enableSuggestions: false,
                 autocorrect: false,
                 maxLines: 1,
-                inputFormatters: [LengthLimitingTextInputFormatter(63)],
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly,LengthLimitingTextInputFormatter(6)],
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: '新热点密码',
+                  labelText: '新蓝牙配对码',
                   prefixIcon: const Icon(Icons.key_rounded, size: 20),
                   suffixIcon: IconButton(
-                    tooltip: hidden ? '显示密码' : '隐藏密码',
+                    tooltip: hidden ? '显示配对码' : '隐藏配对码',
                     onPressed: () => setState(() => hidden = !hidden),
                     icon: Icon(
                       hidden
@@ -579,9 +573,9 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                       size: 20,
                     ),
                   ),
-                  helperText: '8–63 位 ASCII 可见字符，可含英文、数字、符号和空格',
+                  helperText: '6 位数字，可用 0 开头',
                   errorText: value.isEmpty ? null : issue,
-                  counterText: '${value.length}/63',
+                  counterText: '${value.length}/6',
                 ),
               ),
               gap(6),
@@ -590,7 +584,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                 child: TextButton.icon(
                   onPressed: generate,
                   icon: const Icon(Icons.casino_outlined, size: 18),
-                  label: const Text('随机生成 24 位密码'),
+                  label: const Text('随机生成 6 位配对码'),
                 ),
               ),
             ],
@@ -603,7 +597,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
           child: const Text('取消'),
         ),
         btn(
-          '写入密码',
+          '写入配对码',
           Icons.key_rounded,
           issue == null ? () => Navigator.pop(context, value) : null,
         ),

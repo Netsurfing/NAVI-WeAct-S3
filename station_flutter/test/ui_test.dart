@@ -9,7 +9,7 @@ class Mock extends Link {
   final args = <String>[];
   String version = '1.1.0';
   bool completed = false, disconnected = false;
-  int wifi = 0, direction = 0;
+  int ble = 0, direction = 0;
   @override
   Future<Json> call(
     String op,
@@ -27,10 +27,10 @@ class Mock extends Link {
     if (op == 'dir') direction = int.parse(arg);
     final on = ['keep', 'start', 'replay'].contains(op) ||
         (op == 'renew' && !completed);
-    if (op == 'radio') wifi = arg == 'on' ? 1 : 0;
+    if (op == 'radio') ble = arg == 'on' ? 1 : 0;
     return {
       'state': <String, dynamic>{
-        'version': version,
+        'version': version, 'volts':0,
         'led_ticks': 10, 'led_brightness': 50, 'led_on': 1, 'led_error': 0,
         'guard': 4, 'limit_mv': 7000, 'stable_ms': 2000, 'elapsed_ms': 2000,
         'dir': direction, 'default_dir': 0, 'physical': 0, 'preset': 25,
@@ -45,8 +45,8 @@ class Mock extends Link {
         'mw': -866,
         'alert': 0,
         'shunt': 10,
-        'wifi': wifi, 'nonce': 'beef',
-        'ap_error': 0,
+        'ble': ble, 'nonce': 'beef',
+        'ble_error': 0,
       },
       'key': arg,
     };
@@ -54,17 +54,17 @@ class Mock extends Link {
 }
 
 void main() {
-  testWidgets('phone Wi-Fi replay button, version gate, consent and stop', (t) async {
+  testWidgets('phone BLE replay button, version gate, consent and stop', (t) async {
     t.view.physicalSize = const Size(360, 790);
     t.view.devicePixelRatio = 1;
-    final link = Mock()..wifi = 1..version = '1.1.1';
+    final link = Mock()..ble = 1..version = '1.1.1';
     final d = Desk(client: link);
     await t.pumpWidget(Navi(model: d));
-    await d.request('connect', 'Wi-Fi');
+    await d.request('connect', 'BLE');
     await t.pumpAndSettle();
-    expect(find.textContaining('Wi-Fi 原样反转需固件'), findsOneWidget);
+    expect(find.textContaining('BLE 原样反转需固件'), findsOneWidget);
     expect(d.canReplay, false);
-    link.version = '1.1.2';
+    link.version = '1.1.3';
     await d.request('status');
     await t.pumpAndSettle();
     Future<void> tap(String label) async {
@@ -139,7 +139,7 @@ void main() {
     expect(d.online, false);
     expect(d.active, false);
     expect(d.failed, true);
-    await d.request('connect', 'Wi-Fi');
+    await d.request('connect', 'BLE');
     expect(d.supportsReplay, false);
     await t.pumpAndSettle();
   });
@@ -150,7 +150,7 @@ void main() {
     final link = Mock();
     final d = Desk(client: link);
     await t.pumpWidget(Navi(model: d));
-    await d.request('connect', 'Wi-Fi');
+    await d.request('connect', 'BLE');
     await t.pumpAndSettle();
     Future<void> tap(String text) async {
       final button = find.text(text);
@@ -183,7 +183,7 @@ void main() {
     final mock = Mock();
     final d = Desk(client:mock);
     await t.pumpWidget(Navi(model:d));
-    await d.request('connect','Wi-Fi');
+    await d.request('connect','BLE');
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('外观'));
     await t.pumpAndSettle();
@@ -202,16 +202,35 @@ void main() {
     expect(mock.calls,['connect']);
     expect(d.online, isTrue);
   });
-  test('custom passphrase validation', () {
-    for (final valid in ['12345678', 'Navi Test! 2026', '~' * 63]) {
-      expect(passphraseIssue(valid), isNull, reason: valid);
+  test('PIN validation', () {
+    expect(passphraseIssue('012345'),isNull);
+    for(final value in ['11111','0000000','abc123','12345 ']) {
+      expect(passphraseIssue(value),isNotNull);
     }
-    expect(passphraseIssue('1234567'), contains('8–63'));
-    expect(passphraseIssue('A' * 64), contains('8–63'));
-    expect(passphraseIssue('密码密码密码密码'), contains('ASCII'));
-    expect(passphraseIssue('abc\x1f12345'), contains('ASCII'));
   });
-
+  testWidgets('physical voltage and restart consent', (t) async {
+    t.view.physicalSize=const Size(360,790);
+    t.view.devicePixelRatio=1;
+    final link=Mock();
+    final d=Desk(client:link);
+    await t.pumpWidget(Navi(model:d));
+    await d.request('connect','COM19');
+    await t.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await t.ensureVisible(find.text(label));
+      await t.pumpAndSettle();
+      await t.tap(find.text(label));
+      await t.pumpAndSettle();
+    }
+    await tap('设置目标电压和续行');
+    await t.enterText(find.byType(TextFormField),'4.00');
+    await tap('重启自动续行');
+    await tap('保存目标电压');
+    expect(link.calls,['connect']);
+    await tap('确认启用');
+    expect(link.calls.last,'volts');
+    expect(link.args.last,'40001');
+  });
   for (final w in [1200, 1024, 850, 720, 480, 360]) {
     testWidgets('dashboard and pages $w', (t) async {
       t.view.physicalSize = Size(w.toDouble(), 790);
@@ -219,7 +238,7 @@ void main() {
       final d = Desk(client: Mock());
       await t.pumpWidget(Navi(model: d));
       expect(find.text('连接设备'), findsOneWidget);
-      await d.request('connect', 'Wi-Fi');
+      await d.request('connect', 'BLE');
       await t.pumpAndSettle();
       expect(find.text('7.100'), findsOneWidget);
       expect(find.text('-0.122'), findsOneWidget);
@@ -302,85 +321,85 @@ void main() {
     expect(link.calls.last, 'stop');
     expect(d.driving, false);
   });
-  testWidgets('wireless hotspot can be started and stopped over USB', (
+  testWidgets('wireless BLE can be started and stopped over USB', (
     t,
   ) async {
     t.view.physicalSize = const Size(1200, 790);
     t.view.devicePixelRatio = 1;
     final link = Mock();
     final d = Desk(client: link);
-    d.ports = ['COM19', 'Wi-Fi'];
+    d.ports = ['COM19', 'BLE'];
     d.port = 'COM19';
     await t.pumpWidget(Navi(model: d));
     await t.tap(find.text('连接设备'));
     await t.pumpAndSettle();
-    expect(find.text('开启热点'), findsOneWidget);
-    await t.tap(find.text('开启热点'));
+    expect(find.text('开启蓝牙'), findsOneWidget);
+    await t.tap(find.text('开启蓝牙'));
     await t.pumpAndSettle();
     expect(link.calls.last, 'radio');
-    expect(d.state['wifi'], 1);
-    expect(find.text('关闭热点'), findsOneWidget);
-    await t.tap(find.text('关闭热点'));
+    expect(d.state['ble'], 1);
+    expect(find.text('关闭蓝牙'), findsOneWidget);
+    await t.tap(find.text('关闭蓝牙'));
     await t.pumpAndSettle();
     expect(link.calls.last, 'radio');
-    expect(d.state['wifi'], 0);
-    expect(find.text('开启热点'), findsOneWidget);
-    expect(radioErrorText(-2), contains('密码'));
+    expect(d.state['ble'], 0);
+    expect(find.text('开启蓝牙'), findsOneWidget);
+    expect(radioErrorText(-2), contains('配对码'));
     expect(d.port, 'COM19');
   });
-  testWidgets('custom hotspot password is validated and written over USB', (
+  testWidgets('custom BLE password is validated and written over USB', (
     t,
   ) async {
     t.view.physicalSize = const Size(1200, 790);
     t.view.devicePixelRatio = 1;
     final link = Mock();
     final d = Desk(client: link);
-    d.ports = ['COM19', 'Wi-Fi'];
+    d.ports = ['COM19', 'BLE'];
     d.port = 'COM19';
     await t.pumpWidget(Navi(model: d));
     await t.pumpAndSettle();
     await t.tap(find.text('连接设备'));
     await t.pumpAndSettle();
-    await t.tap(find.text('设置密码'));
+    await t.tap(find.text('设置配对码'));
     await t.pumpAndSettle();
-    expect(find.text('新热点密码'), findsOneWidget);
+    expect(find.text('新蓝牙配对码'), findsOneWidget);
     final field = find.byType(TextField);
-    await t.enterText(field, 'short');
+    await t.enterText(field, '12345');
     await t.pump();
-    expect(find.text('密码长度需为 8–63 个字符'), findsOneWidget);
+    expect(find.text('请输入 6 位数字'), findsOneWidget);
     var submit = t.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '写入密码'),
+      find.widgetWithText(FilledButton, '写入配对码'),
     );
     expect(submit.onPressed, isNull);
-    await t.enterText(field, 'Navi Test! 2026');
+    await t.enterText(field, '012345');
     await t.pump();
-    submit = t.widget<FilledButton>(find.widgetWithText(FilledButton, '写入密码'));
+    submit = t.widget<FilledButton>(find.widgetWithText(FilledButton, '写入配对码'));
     expect(submit.onPressed, isNotNull);
-    await t.tap(find.text('写入密码'));
+    await t.tap(find.text('写入配对码'));
     await t.pumpAndSettle();
     expect(link.calls.last, 'pair');
-    expect(link.args.last, 'Navi Test! 2026');
-    expect(find.text('NAVI-S3 热点密码'), findsOneWidget);
-    expect(find.text('Navi Test! 2026'), findsOneWidget);
+    expect(link.args.last, '012345');
+    expect(find.text('NAVI-S3 蓝牙配对码'), findsOneWidget);
+    expect(find.text('012345'), findsOneWidget);
   });
-  testWidgets('random 24 character password remains available', (t) async {
+  testWidgets('random six digit PIN remains available', (t) async {
     t.view.physicalSize = const Size(1200, 790);
     t.view.devicePixelRatio = 1;
     final link = Mock();
     final d = Desk(client: link);
-    d.ports = ['COM19', 'Wi-Fi'];
+    d.ports = ['COM19', 'BLE'];
     d.port = 'COM19';
     await t.pumpWidget(Navi(model: d));
     await t.pumpAndSettle();
     await t.tap(find.text('连接设备'));
     await t.pumpAndSettle();
-    await t.tap(find.text('设置密码'));
+    await t.tap(find.text('设置配对码'));
     await t.pumpAndSettle();
-    await t.tap(find.text('随机生成 24 位密码'));
+    await t.tap(find.text('随机生成 6 位配对码'));
     await t.pump();
     final value = t.widget<TextField>(find.byType(TextField)).controller!.text;
-    expect(value, matches(RegExp(r'^[0-9a-f]{24}$')));
+    expect(value, matches(RegExp(r'^[0-9]{6}$')));
     expect(passphraseIssue(value), isNull);
-    expect(find.text('24/63'), findsOneWidget);
+    expect(find.text('6/6'), findsOneWidget);
   });
 }

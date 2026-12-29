@@ -15,7 +15,6 @@ from smpclient import SMPClient
 from smpclient.generics import error
 from smpclient.requests.image_management import ImageStatesRead, ImageStatesWrite
 from smpclient.requests.os_management import ResetWrite
-from smpclient.transport.udp import SMPUDPTransport
 from smpclient.transport.serial import BufferSize, SMPSerialTransport
 
 FIRMWARE = (Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]) / "firmware"
@@ -63,7 +62,7 @@ def check_board(port):
 
 @asynccontextmanager
 async def session(port):
-    transport = SMPUDPTransport(mtu=1024) if port == "192.168.47.1" else SMPSerialTransport(BufferSize(buf_size=384, line_length=127),
+    transport = SMPSerialTransport(BufferSize(buf_size=384, line_length=127),
                                    baudrate=115200, write_timeout=2)
     client = SMPClient(transport, port, timeout_s=10)
     try:
@@ -85,8 +84,7 @@ async def manage(args, report=print):
         blob, digest = verified(args.image)
         if args.command == "verify":
             return
-    if args.port != "192.168.47.1":
-        check_board(args.port)
+    check_board(args.port)
     async with session(args.port) as client:
         images = (await request(client, ImageStatesRead())).images
         active = next(i for i in images if i.active and i.slot == 0)

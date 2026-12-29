@@ -26,6 +26,7 @@ stubs = r"""
 #define k_mutex_unlock(...)
 #define store_drive(x) 0
 #define write_guard(x) 0
+#define write_voltage(x) 0
 static int64_t fake_ms;
 #define k_uptime_get() fake_ms
 static int run, key, awake, fault;
@@ -36,6 +37,8 @@ static int pwm_set_pulse_dt(struct pwm *p,int v){p->pulse=v;return 0;}
 extern int updating;
 #define debug_audio(x) 0
 #define admin_allowed() false
+static uint32_t challenge, challenge_peer, replay_peer;
+static int64_t expires;
 static bool ap_enabled;
 #define radio_active() ap_enabled
 #define radio_command(x) 0
@@ -49,7 +52,7 @@ static bool ap_enabled;
 struct reading {int mv,ma,mw,alert,shunt,error;};
 static struct reading ina_reading(void){return (struct reading){0};}
 #define place_led_status(t,p,o) (*(t)=*(p)=*(o)=0)
-#define APP_VERSION_STRING "1.1.2"
+#define APP_VERSION_STRING "1.1.3"
 #define snprintk snprintf
 #define atomic_get(x) 0
 struct shell {int unused;};
@@ -67,12 +70,12 @@ int main(void){
     advance(120);
     assert(usb("replay","")==-ENODATA);
     char response[256];
-#define WIFI(peer,op,arg) dispatch(op,arg,peer,response,sizeof response)
-    assert(!WIFI(1,"status",""));
-    assert(WIFI(1,"replay","1")<0 && !awake);
+#define BLE(peer,op,arg) dispatch(op,arg,peer,response,sizeof response)
+    assert(!BLE(1,"status",""));
+    assert(BLE(1,"replay","1")<0 && !awake);
     ap_enabled=true;
-    assert(!WIFI(1,"status",""));
-    assert(WIFI(1,"replay","1")==-ENODATA);
+    assert(!BLE(1,"status",""));
+    assert(BLE(1,"replay","1")==-ENODATA);
     assert(!challenge && !awake);
     assert(!usb("start","2"));
     advance(60);
@@ -110,25 +113,25 @@ int main(void){
     advance(800);assert(!usb("replay",""));advance(1100);
     assert(!usb("renew",""));advance(900);assert(!awake && !failed);
     advance(800);
-    assert(!WIFI(1,"status",""));advance(1000);
-    assert(WIFI(1,"replay","1")<0 && !awake);
-    assert(!WIFI(1,"status",""));
-    assert(WIFI(2,"replay","1")<0);
-    assert(WIFI(1,"replay","0")<0 && WIFI(1,"replay","1x")<0);
-    assert(WIFI(1,"replay","000000001")<0);
-    assert(!WIFI(1,"replay","1") && playing && drive.pulse==5);
-    assert(WIFI(1,"replay","1")<0 && WIFI(1,"keep","100")<0);
+    assert(!BLE(1,"status",""));advance(1000);
+    assert(BLE(1,"replay","1")<0 && !awake);
+    assert(!BLE(1,"status",""));
+    assert(BLE(2,"replay","1")<0);
+    assert(BLE(1,"replay","0")<0 && BLE(1,"replay","1x")<0);
+    assert(BLE(1,"replay","000000001")<0);
+    assert(!BLE(1,"replay","1") && playing && drive.pulse==5);
+    assert(BLE(1,"replay","1")<0 && BLE(1,"keep","100")<0);
     advance(1000);
-    assert(usb("renew","")<0 && WIFI(2,"renew","1")<0);
-    assert(WIFI(1,"renew","2")<0 && WIFI(1,"renew","")<0);
+    assert(usb("renew","")<0 && BLE(2,"renew","1")<0);
+    assert(BLE(1,"renew","2")<0 && BLE(1,"renew","")<0);
     advance(500);assert(!awake && failed==-ETIMEDOUT);
-    assert(WIFI(1,"renew","1")<0 && !awake);
-    advance(800);assert(!WIFI(1,"status",""));assert(!WIFI(1,"replay","1"));
-    advance(1000);assert(!WIFI(1,"renew","1"));
+    assert(BLE(1,"renew","1")<0 && !awake);
+    advance(800);assert(!BLE(1,"status",""));assert(!BLE(1,"replay","1"));
+    advance(1000);assert(!BLE(1,"renew","1"));
     advance(999);assert(playing);advance(1);assert(!playing && !awake && !failed);
-    advance(800);assert(!WIFI(1,"status",""));assert(!WIFI(1,"replay","1"));
-    assert(!WIFI(2,"stop","") && !awake);
-    advance(800);assert(!usb("replay",""));assert(WIFI(1,"renew","1")<0);
+    advance(800);assert(!BLE(1,"status",""));assert(!BLE(1,"replay","1"));
+    assert(!BLE(2,"stop","") && !awake);
+    advance(800);assert(!usb("replay",""));assert(BLE(1,"renew","1")<0);
     assert(!usb("stop",""));
     advance(800);assert(!usb("start","3"));
     for(int i=0;i<520;i++){advance(1);assert(!usb("keep",i%2?"3":"4"));}
@@ -147,11 +150,11 @@ int main(void){
     advance(300);assert(!awake && !brake_until);
     debug_mode=false;advance(500);assert(!usb("replay",""));
     advance(71);assert(!awake && !playing);
-    puts("PASS: Wi-Fi challenge/session, USB dispatch, PWM timeline, guards, renew, timeout, overflow");
+    puts("PASS: BLE challenge/session, USB dispatch, PWM timeline, guards, renew, timeout, overflow");
 }
 """
 code = (stubs + motor[motor.index('static bool ready'):motor.index('/* KEY gestures')]
-        + link[link.index('static uint32_t challenge;'):link.index('SHELL_CMD_ARG_REGISTER(s3')]
+        + link[link.index('static int dispatch(',link.index('static int radio_command')):link.index('SHELL_CMD_ARG_REGISTER(s3')]
         + tests)
 with tempfile.TemporaryDirectory() as folder:
     Path(folder, 'test.c').write_text(code, encoding='utf8')

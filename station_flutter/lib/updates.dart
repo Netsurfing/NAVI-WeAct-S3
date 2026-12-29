@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-const stationVersion = '1.6.3';
+const stationVersion = '1.7.0';
 const repository = 'Netsurfing/NAVI-WeAct-S3';
 const _platform = MethodChannel('cn.navi.s3/update');
 
@@ -163,7 +163,7 @@ class Updates extends ChangeNotifier {
           jsonDecode(utf8.decode(bytes.takeBytes())), Platform.operatingSystem);
       message = 'GitHub 正式版  v${release!.version}';
     } catch (_) {
-      message = '检查失败，请连接互联网后重试。设备热点通常无法访问 GitHub。';
+      message = '检查失败，请连接互联网后重试。蓝牙连接可与互联网同时使用。';
     } finally {
       busy = false;
       _emit();

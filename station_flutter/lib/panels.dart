@@ -352,6 +352,7 @@ extension Panels on _ScreenState {
     final stable = d.state['stable_ms'] as int? ?? 0;
     final elapsed = d.state['elapsed_ms'] as int? ?? 0;
     final qualified = guard == null || guard == 4;
+    final volts = d.state['volts'] as int? ?? 0;
     final preset = d.state['preset'];
     final local = d.state['physical'] == 1;
     final fault = (d.state['fault'] ?? 0) != 0;
@@ -482,8 +483,8 @@ extension Panels on _ScreenState {
           ),
         ],
       ),
-      if (d.online && !d.legacy && d.port == 'Wi-Fi' && !d.supportsReplay)
-        txt('Wi-Fi 原样反转需固件 1.1.2 或更新版本', color: muted, size: 12),
+      if (d.online && !d.legacy && d.port == 'BLE' && !d.supportsReplay)
+        txt('BLE 原样反转需固件 1.1.3 或更新版本', color: muted, size: 12),
       if (d.supportsReplay) ...[
         gap(10),
         btn(
@@ -545,7 +546,14 @@ extension Panels on _ScreenState {
         gap(8),
         btn('设置电压和时间', Icons.tune, idle ? editGuard : null),
         gap(6),
-        txt('在上限内自动提速，电压接近门槛时降速。设为 100% 可用全范围。', size: 12, color: muted),
+        txt('服务站测试按占空比上限运行，接近保护门槛时降速。', size: 12, color: muted),
+        if (d.state.containsKey('volts')) ...[
+          gap(12),
+          txt(volts==0?'物理开关 · 原占空比模式':'物理开关 · ${((volts~/10)/1000).toStringAsFixed(2)} V · 续行${volts.isOdd?"开":"关"}'),
+          if(volts!=0) txt('估算平均电压  ${(d.state["mv"]*d.state["duty"]/100000).toStringAsFixed(2)} V',size:12,color:muted),
+          gap(8),
+          btn('设置目标电压和续行',Icons.electric_bolt, idle && (d.state['limit_mv']??0)>0 ? editVoltage:null),
+        ],
       ],
       if (dir != null) ...[
         const Divider(height: 28),
@@ -565,6 +573,10 @@ extension Panels on _ScreenState {
             ),
         ]),
         gap(12),
+        if(volts>0) ...[
+          txt('默认方向  ${d.state["default_dir"] == 1 ? "反转" : "正转"} · GPIO4 接地运行，松开停机'),
+          btn('保存默认$direction',Icons.save_outlined,idle ? ()=>d.request('preset','${dir*128+preset}') : null),
+        ] else ...[
         txt('默认方向  ${d.state["default_dir"] == 1 ? "反转" : "正转"}    /    启动键  ${preset == 0 ? "未启用" : "$preset%"}'),
         gap(6),
         txt('GPIO4 接地并满足启动条件时运行，松开停机。保存后使用当前方向和测试占空比上限。',
@@ -590,6 +602,7 @@ extension Panels on _ScreenState {
         TextButton(
             onPressed: idle ? () => d.request('preset', '${dir * 128}') : null,
             child: const Text('仅保存方向并禁用启动键')),
+        ],
       ] else if (d.online)
         txt('升级至 1.1.0 可设置转向和启动键', color: muted, size: 12),
     ]);
@@ -716,74 +729,58 @@ extension Panels on _ScreenState {
   }
 
   Widget wireless() {
-    final on = d.state['wifi'] == 1;
-    final usb = d.port != 'Wi-Fi';
-    final remote = !usb && d.state['admin'] == true;
-    final canControl = d.ready &&
-        d.state['debug'] != true &&
-        !d.active &&
-        (usb || remote && on);
-    final error = d.state['ap_error'] ?? 0;
+    final on = d.state['ble']==1;
+    final usb = d.port != 'BLE';
+    final supported = d.state.containsKey('volts');
+    final ok = usb && supported && d.ready && !d.active && d.state['debug'] != true;
+    final error = d.state['ble_error'] ?? 0;
     return card([
-      heading(
-        Icons.wifi_rounded,
-        '无线调试',
-        tag(
-          d.state.isEmpty
-              ? 'NAVI-S3'
-              : on
-                  ? '热点已开'
-                  : '热点已关',
-          on ? teal : muted,
-        ),
-      ),
-      gap(12),
-      txt(
-        remote
-            ? '改密或关热点前，先短按 KEY 一次，等 1 秒后在 15 秒内完成操作。新密码下次开启生效。'
-            : !usb
-                ? d.online
-                    ? '此固件需通过 USB 管理热点。升级到 +16 后支持无线改密和关闭。'
-                    : '长按 KEY 2 秒开启热点，在系统设置中加入 NAVI-S3。'
-                : d.state.isEmpty
-                    ? '通过 USB 控制热点启停，也可长按 KEY 2 秒'
-                    : on
-                        ? 'USB 仍可直接调试；无线连接时请先断开服务站的 USB'
-                        : error != 0
-                            ? radioErrorText(error)
-                            : '点“开启热点”，或长按板载 KEY 约 2 秒',
-        size: 12,
-        color: error != 0 && !on ? red : muted,
-      ),
-      ...[
-        gap(11),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            btn(
-              on ? '关闭热点' : '开启热点',
-              on ? Icons.wifi_off_rounded : Icons.wifi_rounded,
-              canControl
-                  ? () async {
-                      if (!remote ||
-                          await confirm('关闭热点',
-                              '短按 KEY 一次，等待 1 秒后确认。关闭后将断开无线连接。', '关闭热点')) {
-                        d.request('radio', on ? 'off' : 'on');
-                      }
-                    }
-                  : null,
-            ),
-            btn(
-              '设置密码',
-              Icons.key_rounded,
-              canControl && (remote || !on) ? pair : null,
-              light: true,
-            ),
-          ],
-        ),
-      ],
-    ], pad: 16);
+      heading(Icons.bluetooth,'低功耗蓝牙',tag(!d.online ? '未连接' : !supported ? '需升级' : on ? '已开启' : '已关闭',on?teal:muted)),
+      gap(10),
+      txt(!supported ? '首次请用 Windows USB 将固件升级到 1.1.3 并设置 6 位配对码。' :
+        error!=0 ? radioErrorText(error) : usb ? '关闭蓝牙后可设置配对码。长按 KEY 2 秒开关蓝牙。' :
+        '已连接 NAVI-S3。断开后可长按 KEY 2 秒关闭蓝牙。', size:13,color:muted),
+      if (usb && supported) ...[
+        gap(12),
+        Wrap(spacing:8,runSpacing:8,children:[
+          btn(on?'关闭蓝牙':'开启蓝牙',on?Icons.bluetooth_disabled:Icons.bluetooth,
+            ok ? ()=> d.request('radio',on?'off':'on') : null),
+          btn('设置配对码',Icons.key_rounded,ok && !on ? pair : null,light:true),
+        ])
+      ]
+    ],pad:16);
+  }
+
+  Future<void> editVoltage() async {
+    final packed = d.state['volts'] as int;
+    bool resume = packed.isOdd;
+    String text = packed<10 ? '' : ((packed~/10)/1000).toStringAsFixed(2);
+    final result = await showDialog<int>(context:context,builder:(ctx)=>StatefulBuilder(
+      builder:(ctx,refresh){
+        final value = double.tryParse(text.replaceAll(',','.'))??0;
+        final valid = value>=0.1 && value<=10.8 &&
+          RegExp(r'^[0-9]{1,2}([.,][0-9]{1,2})?$').hasMatch(text);
+        return AlertDialog(scrollable:true,title:const Text('物理开关目标电压'),
+          content:SizedBox(width:360,child:Column(mainAxisSize:MainAxisSize.min,children:[
+            TextFormField(initialValue:text,keyboardType:const TextInputType.numberWithOptions(decimal:true),
+              decoration:const InputDecoration(labelText:'目标电压（V）',helperText:'0.10–10.80 V，最多两位小数'),
+              onChanged:(v)=>refresh(()=>text=v.trim())),
+            gap(12),
+            txt('目标电压 ÷ 母线电压决定占空比，最高 100%。达到欠压门槛立即停机。请勿超过电机额定电压。',size:13),
+            SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('重启自动续行'),
+              value:resume,onChanged:(v)=>refresh(()=>resume=v)),
+            if(resume) txt('上电、复位或升级后，GPIO4 若接地，首次有效电压高于门槛即可启动，跳过稳定等待。维护前断开动力。',color:red,size:13),
+          ])),
+          actions:[
+            TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+            if(packed>0) TextButton(onPressed:()=>Navigator.pop(ctx,0),child:const Text('恢复原占空比设置')),
+            FilledButton(onPressed:valid?()=>Navigator.pop(ctx,(value*100).round()*100+(resume?1:0)):null,
+              child:const Text('保存目标电压')),
+          ]);
+      }));
+    if(result==null || !mounted || !d.ready || d.active) return;
+    if(result.isOdd && !await confirm('启用重启自动续行','确认 RUN 接地时，上电和复位均允许自动启动电机？','确认启用')) return;
+    if(mounted && d.ready && !d.active) await d.request('volts','$result');
   }
 
   Widget charts() => Column(
@@ -874,8 +871,8 @@ extension Panels on _ScreenState {
           gap(12),
           txt(
               mobile
-                  ? '通过 Wi-Fi 升级。重启后长按 KEY 开启热点并重连。'
-                  : '支持 USB 和 Wi-Fi 升级。查询或升级后需重新连接。',
+                  ? '通过 BLE 升级。重启后长按 KEY 开启蓝牙并重连。'
+                  : '支持 USB 和 BLE 升级。查询或升级后需重新连接。',
               color: muted),
         ]),
         gap(16),
@@ -958,7 +955,7 @@ extension Panels on _ScreenState {
               ('普通双击', '播放或停止测试音。'),
               ('三击', '固件 +16 起，停机后三击进入或退出调试，正转橙闪、反转白闪。'),
               ('调试中', '双击换向。电压达标后长按 0.6 秒，最高 50%，松手刹车。调试时不能用外部开关或服务站启动。'),
-              ('普通长按 2 秒', '开启或关闭 NAVI-S3 热点，也可在控制台通过 USB 操作。'),
+              ('普通长按 2 秒', '开启或关闭 NAVI-S3 蓝牙，也可在控制台通过 USB 操作。'),
               ('运行时按下', '优先停机，不触发其他动作。'),
             ])
               Padding(
@@ -984,7 +981,7 @@ extension Panels on _ScreenState {
               children: [
                 tag('绿闪  待机',
                     dark ? const Color(0xff63e4b2) : const Color(0xff087b53)),
-                tag('蓝灯  热点开启',
+                tag('蓝灯  蓝牙开启',
                     dark ? const Color(0xff82b2ff) : const Color(0xff2563dc)),
                 tag('橙灯  正转', orange),
                 tag('白灯  反转', muted),
@@ -995,12 +992,10 @@ extension Panels on _ScreenState {
           ]),
           gap(16),
           card([
-            heading(Icons.wifi, '首次无线连接'),
+            heading(Icons.bluetooth, '首次无线连接'),
             gap(14),
             txt(
-              mobile
-                  ? '1    首次使用先在电脑 USB 服务站为 1.1.0 或更新固件设置 8–63 位自定义密码，并开启热点。\n\n2    在手机 Wi-Fi 设置中选择 NAVI-S3，输入刚设置的密码。此热点没有互联网，系统提示可保持连接。\n\n3    回到本应用点“连接设备”。手机会自动使用 192.168.47.1 进行调试和签名升级；热点重启后默认关闭。'
-                  : '1    通过 USB 连接 1.1.0 或更新版本，在控制台设置 8–63 位自定义热点密码，也可随机生成 24 位密码。\n\n2    点控制台的“开启热点”，或长按板载 KEY 约 2 秒，待蓝灯亮。\n\n3    电脑或手机连接 NAVI-S3，输入自定义密码。热点重启后默认关闭，请妥善保存密码。',
+              '1    通过 Windows USB 将开发板升级至 1.1.3，在蓝牙关闭时设置 6 位配对码。\n\n2    长按 KEY 2 秒开启蓝牙，选择 BLE 并点连接设备。仅开启目标板的蓝牙。\n\n3    在系统配对窗口输入配对码。升级重启后需重新开启蓝牙并连接。',
               color: muted,
             ),
           ]),

@@ -1,7 +1,5 @@
 """Offline smoke tests. All board and network endpoints are synthetic."""
 import asyncio
-import socket
-import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,12 +78,12 @@ class TestBench(unittest.TestCase):
 
         def ask(command):
             calls.append(command)
-            return SimpleNamespace(rc=0, wifi=int(command.endswith('on')))
+            return SimpleNamespace(rc=0, ble=int(command.endswith('on')))
 
         bridge = Bridge()
         bridge.link = SimpleNamespace(usb=object(), legacy=False, ask=ask)
-        self.assertEqual(bridge.handle('radio', 'on')['state']['wifi'], 1)
-        self.assertEqual(bridge.handle('radio', 'off')['state']['wifi'], 0)
+        self.assertEqual(bridge.handle('radio', 'on')['state']['ble'], 1)
+        self.assertEqual(bridge.handle('radio', 'off')['state']['ble'], 0)
         self.assertEqual(calls, ['radio on', 'radio off'])
         with self.assertRaises(ValueError):
             bridge.handle('radio', 'toggle')
@@ -93,80 +91,25 @@ class TestBench(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.handle('radio', 'on')
 
-    def test_custom_password_is_encoded_and_usb_only(self):
-        from types import SimpleNamespace
-        from s3_bridge import Bridge, passphrase_hex
-
-        calls = []
-
-        def ask(command):
-            calls.append(command)
-            return SimpleNamespace(rc=0, wifi=0)
-
-        bridge = Bridge()
-        bridge.link = SimpleNamespace(usb=object(), legacy=False, ask=ask)
-        password = 'Navi Test! 2026'
-        reply = bridge.handle('pair', password)
-        self.assertEqual(calls, ['pairhex ' + password.encode('ascii').hex()])
-        self.assertEqual(reply['key'], password)
-        self.assertEqual(passphrase_hex('12345678'), '3132333435363738')
-        self.assertEqual(len(passphrase_hex('~' * 63)), 126)
-        for bad in ('', '1234567', 'A' * 64, '密码密码密码密码', 'good\x1fpass', '密码abc123'):
-            with self.assertRaises(ValueError):
-                passphrase_hex(bad)
-        bridge.link.usb = None
-        with self.assertRaises(ValueError):
-            bridge.handle('pair', password)
-
-    def test_wireless_admin(self):
+    def test_pin_and_voltage(self):
         from types import SimpleNamespace
         from s3_bridge import Bridge
-        calls = []
-        state = station.decode(b'D 1 P 1 V 7100 1000 1000 4 M 1 0 25 0 ' + FRAME)
-        self.assertTrue(state.debug and state.admin)
         bridge = Bridge()
-        bridge.link = SimpleNamespace(usb=None, legacy=False, close=lambda: None,
-                                      ask=lambda cmd: calls.append(cmd) or state)
-        bridge.handle('status')
-        bridge.handle('pair', '12345678')
-        bridge.handle('radio', 'off')
-        self.assertEqual(calls, ['status', 'pairhex 3132333435363738', 'radio off'])
-        self.assertIsNone(bridge.link)
+        commands = []
+        bridge.link = SimpleNamespace(usb=True, legacy=False, ask=lambda cmd: commands.append(cmd) or SimpleNamespace(rc=0))
+        bridge.handle('pair', '012345')
+        bridge.handle('volts', '40001')
+        self.assertEqual(commands, ['pin 012345', 'volts 40001'])
+        for arg in ['a12345', '12345', '1234567']:
+            with self.assertRaises(ValueError):
+                bridge.handle('pair', arg)
+        self.assertEqual(station.decode(b'E 40001 L 10 50 0 0 D 0 P 1 '+FRAME).volts, 40001)
 
     def test_decode(self):
         s = station.decode(b'uart:~$ s3 status\r\n' + FRAME + b'\r\n')
         self.assertEqual((s.mv, s.ma, s.mw, s.nonce), (7400, -1000, -7400, 'a10'))
         with self.assertRaises(ValueError):
             station.decode(FRAME[:-5])
-
-    def test_udp(self):
-        recv = []
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(('127.0.0.1', 8833))
-            sock.settimeout(2)
-            def fake():
-                for i in range(7):
-                    buf, addr = sock.recvfrom(128)
-                    recv.append(buf)
-                    sock.sendto(FRAME, addr)
-            thread = threading.Thread(target=fake)
-            thread.start()
-            with patch.object(station, 'AP', '127.0.0.1'):
-                link = station.Link(station.AP)
-                for cmd in ['start 15', 'keep 25', 'stop']:
-                    link.ask(cmd)
-                from s3_bridge import Bridge
-                bridge = Bridge()
-                bridge.link = link
-                token = bridge.handle('status')['state']['nonce']
-                for op in ('replay', 'renew'):
-                    bridge.handle(op, token)
-                    for bad in ('0', '', '123456789', 'ab stop'):
-                        with self.assertRaises(ValueError):
-                            bridge.handle(op, bad)
-            thread.join()
-        self.assertEqual(recv, [b'status', b'start 15,a10', b'keep 25', b'stop',
-                                b'status', b'replay a10', b'renew a10'])
 
     def test_signed(self):
         name = next(line.split('  ')[-1] for line in (update.FIRMWARE / 'SHA256SUMS').read_text().splitlines()
@@ -201,7 +144,7 @@ class TestUpgrade(unittest.IsolatedAsyncioTestCase):
 
         @asynccontextmanager
         async def connect(port):
-            self.assertEqual(port, station.AP)
+            self.assertEqual(port, 'COM19')
             yield board
 
         async def reply(client, cmd):
@@ -219,8 +162,8 @@ class TestUpgrade(unittest.IsolatedAsyncioTestCase):
                                  pending=client.pending, confirmed=False))
             return NS(images=images)
 
-        args = NS(port=station.AP, command=action, image='test.bin')
-        with patch.object(update, 'session', connect), patch.object(update, 'request', reply), \
+        args = NS(port='COM19', command=action, image='test.bin')
+        with patch.object(update, 'check_board'), patch.object(update, 'session', connect), patch.object(update, 'request', reply), \
                 patch.object(update, 'verified', return_value=(b'BIN', hash2)):
             if mismatch:
                 with self.assertRaises((ValueError, RuntimeError)):

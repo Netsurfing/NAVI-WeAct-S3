@@ -86,7 +86,7 @@ extension UpdatePanel on _ScreenState {
                                           }),
                               gap(8),
                             ],
-                            txt('可联网下载后切换到 NAVI-S3 热点。下载不会写入开发板，试运行和确认版本需手动操作。',
+                            txt('可联网下载后通过蓝牙或 USB 升级。下载不会写入开发板，试运行和确认版本需手动操作。',
                                 color: muted),
                             gap(16),
                             if (updates.busy)
