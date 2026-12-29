@@ -737,7 +737,7 @@ extension Panels on _ScreenState {
     return card([
       heading(Icons.bluetooth,'低功耗蓝牙',tag(!d.online ? '未连接' : !supported ? '需升级' : on ? '已开启' : '已关闭',on?teal:muted)),
       gap(10),
-      txt(!supported ? '首次请用 Windows USB 将固件升级到 1.1.3 并设置 6 位配对码。' :
+      txt(!supported ? '固件 1.1.4 上电自动开启蓝牙，默认码 000000。旧 Wi-Fi 固件请先通过 USB 升级。' :
         error!=0 ? radioErrorText(error) : usb ? '关闭蓝牙后可设置配对码。长按 KEY 2 秒开关蓝牙。' :
         '已连接 NAVI-S3。断开后可长按 KEY 2 秒关闭蓝牙。', size:13,color:muted),
       if (usb && supported) ...[
@@ -871,7 +871,7 @@ extension Panels on _ScreenState {
           gap(12),
           txt(
               mobile
-                  ? '通过 BLE 升级。重启后长按 KEY 开启蓝牙并重连。'
+                  ? '通过 BLE 升级。固件 1.1.4 重启后蓝牙自动开启，请重新连接。'
                   : '支持 USB 和 BLE 升级。查询或升级后需重新连接。',
               color: muted),
         ]),
@@ -995,7 +995,7 @@ extension Panels on _ScreenState {
             heading(Icons.bluetooth, '首次无线连接'),
             gap(14),
             txt(
-              '1    通过 Windows USB 将开发板升级至 1.1.3，在蓝牙关闭时设置 6 位配对码。\n\n2    长按 KEY 2 秒开启蓝牙，选择 BLE 并点连接设备。仅开启目标板的蓝牙。\n\n3    在系统配对窗口输入配对码。升级重启后需重新开启蓝牙并连接。',
+              '1    固件 1.1.4 每次上电自动开启蓝牙。长按 KEY 2 秒可切换开关。\n\n2    仅开启目标板蓝牙，选择 BLE 并连接。在系统提示中输入 000000 或已保存的自定义码。\n\n3    默认码公开，建议停机后关闭蓝牙，通过 Windows USB 设置自己的 6 位配对码。',
               color: muted,
             ),
           ]),

@@ -112,6 +112,12 @@ struct k_work;
 int simulate_motor(void) {
     struct reading r={0};
     uint16_t found=0;
+    char pin[7]="123456";
+    CHECK(pin_open_result(0,true,pin)==0 && !strcmp(pin,"123456"));
+    CHECK(pin_open_result(-EIO,true,pin)==-EIO && !strcmp(pin,"123456"));
+    CHECK(pin_open_result(-ENOENT,false,pin)==-ENOENT && !strcmp(pin,"123456"));
+    CHECK(pin_open_result(-ENOENT,true,pin)==6 && !strcmp(pin,"000000"));
+    CHECK(!passphrase_valid((const uint8_t *)pin,6));
     CHECK(!passphrase_valid((const uint8_t *)"012345",6));
     CHECK(passphrase_valid((const uint8_t *)"12345a",6)<0 && passphrase_valid((const uint8_t *)"12345",5)<0);
     memset(sim_present,0,sizeof(sim_present));

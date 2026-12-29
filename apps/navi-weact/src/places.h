@@ -13,6 +13,7 @@
 
 int places_open(struct fs_file_t *file, const char *name, uint32_t *size);
 int places_close(struct fs_file_t *file);
+bool places_mounted(void);
 bool places_has(const char *name);
 bool places_transfer_busy(void);
 int request_place(const char *name);

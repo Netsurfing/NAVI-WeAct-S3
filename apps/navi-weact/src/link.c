@@ -35,6 +35,7 @@ K_MSGQ_DEFINE(radio_jobs, sizeof(struct radio_request), 4, 4);
 K_SEM_DEFINE(radio_reply_sem, 0, 1);
 K_MUTEX_DEFINE(radio_command_lock);
 static atomic_t active;
+static atomic_t booting = ATOMIC_INIT(1);
 static atomic_t reply_result;
 atomic_t radio_error;
 
@@ -68,6 +69,17 @@ static int passphrase_valid(const uint8_t *key, size_t length)
 	return 0;
 }
 
+/* Only a missing PIN on a mounted volume selects the factory code.
+ * Never silently replace a damaged or unreadable custom PIN. */
+static int pin_open_result(int rc, bool mounted, char *key)
+{
+	if (rc == -ENOENT && mounted) {
+		memcpy(key, "000000", 7);
+		return 6;
+	}
+	return rc;
+}
+
 static int password_read(char *key, size_t size)
 {
 	if (size <= PSK_MAX_LEN) {
@@ -75,7 +87,7 @@ static int password_read(char *key, size_t size)
 	}
 	struct fs_file_t f;
 	fs_file_t_init(&f);
-	int rc = fs_open(&f, FILE_PSK, FS_O_READ);
+	int rc = pin_open_result(fs_open(&f, FILE_PSK, FS_O_READ), places_mounted(), key);
 	if (rc) {
 		return rc;
 	}
@@ -362,7 +374,7 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 			rc = radio_command(RADIO_OFF);
 		}
 	} else if (!wireless && !strcmp(op, "pin")) {
-		if (radio_active() || !motor_reserve_update()) {
+		if (atomic_get(&booting) || radio_active() || !motor_reserve_update()) {
 			rc = -EBUSY;
 		} else {
 			rc = password_write(arg, strlen(arg));
@@ -428,6 +440,13 @@ SHELL_CMD_ARG_REGISTER(s3, NULL,
 static void server(void *a, void *b, void *c)
 {
 	struct radio_request request;
+	/* Give RUN its boot window first. Reserving the motor here would
+	 * disarm a held switch or reject BLE when the vehicle resumes. */
+	k_msleep(550);
+	int startup_rc = setup_ble(true);
+	atomic_set(&radio_error, startup_rc);
+	atomic_clear(&booting);
+	LOG_INF("BLE startup result %d", startup_rc);
 	for (;;) {
 		k_msgq_get(&radio_jobs, &request, K_FOREVER);
 		if (request.action == RADIO_RESTART) {

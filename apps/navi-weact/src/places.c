@@ -159,6 +159,11 @@ static int places_mount(void)
 	return err;
 }
 
+bool places_mounted(void)
+{
+	return mounted;
+}
+
 static int places_init(void)
 {
 	(void)places_mount();

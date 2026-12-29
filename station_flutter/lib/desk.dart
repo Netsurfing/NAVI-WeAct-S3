@@ -171,7 +171,7 @@ class Desk extends ChangeNotifier {
         if (!online) port = ports.first;
         info(
           mobile
-              ? '长按 KEY 2 秒开启蓝牙，点连接设备并输入配对码。'
+              ? '固件 1.1.4 上电自动开启蓝牙，默认码 000000，已改码请用自定义码。'
               : ports.length == 1
                   ? '未检测到 NAVI USB 串口。可选择 BLE 后点击连接设备。'
                   : '已发现 ${ports.length - 1} 个 NAVI 串口',
