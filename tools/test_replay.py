@@ -42,6 +42,18 @@ static int64_t expires;
 static bool ap_enabled;
 #define radio_active() ap_enabled
 #define radio_command(x) 0
+static int marker, storage_error, booting, queued, radio_error;
+struct fs_dirent {int unused;};
+struct fs_file_t {int unused;};
+struct radio_request {int action;};
+#define RADIO_FINISH_OFF 1
+#define places_mounted() (!storage_error)
+#define fs_stat(path,entry) (marker ? 0 : -ENOENT)
+#define fs_file_t_init(f) ((void)0)
+#define fs_open(f,path,flags) (marker=1,0)
+#define fs_close(f) 0
+#define fs_unlink(path) (marker ? (marker=0,0) : -ENOENT)
+#define k_msgq_put(q,r,t) (queued=(r)->action,0)
 #define PSK_MAX_LEN 64
 #define password_write(...) 0
 #define atomic_clear(...) 0
@@ -54,7 +66,7 @@ static struct reading ina_reading(void){return (struct reading){0};}
 #define place_led_status(t,p,o) (*(t)=*(p)=*(o)=0)
 #define APP_VERSION_STRING "1.1.3"
 #define snprintk snprintf
-#define atomic_get(x) 0
+#define atomic_get(x) (*(x))
 struct shell {int unused;};
 #define shell_print(...) ((void)0)
 """
@@ -74,10 +86,23 @@ int main(void){
     assert(!BLE(1,"status",""));
     assert(BLE(1,"replay","1")<0 && !awake);
     ap_enabled=true;
+    assert(!load_radio_policy() && !persist_off);
+    assert(!BLE(1,"radio","off") && queued && reserved && !marker);
+    queued=0; motor_release_update();
+    assert(!BLE(1,"radio","disable") && queued && reserved && marker);
+    queued=0; motor_release_update();
+    persist_off=0;
+    assert(!load_radio_policy() && persist_off);
+    storage_error=1;
+    assert(BLE(1,"radio","auto")==-EIO && persist_off && !reserved);
+    storage_error=0;
+    assert(!BLE(1,"radio","auto") && !marker && !reserved);
+    assert(!load_radio_policy() && !persist_off);
     assert(!BLE(1,"status",""));
     assert(BLE(1,"replay","1")==-ENODATA);
     assert(!challenge && !awake);
     assert(!usb("start","2"));
+    assert(BLE(1,"radio","disable")==-EBUSY && !marker);
     advance(60);
     assert(drive.pulse==2);
     assert(!usb("keep","3"));
@@ -154,6 +179,8 @@ int main(void){
 }
 """
 code = (stubs + motor[motor.index('static bool ready'):motor.index('/* KEY gestures')]
+        + link[link.index('static atomic_t persist_off'):link.index('static atomic_t booting')]
+        + link[link.index('static int radio_policy('):link.index('/* USB/USB-shell entry.')]
         + link[link.index('static int dispatch(',link.index('static int radio_command')):link.index('SHELL_CMD_ARG_REGISTER(s3')]
         + tests)
 with tempfile.TemporaryDirectory() as folder:

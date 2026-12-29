@@ -171,7 +171,7 @@ class Desk extends ChangeNotifier {
         if (!online) port = ports.first;
         info(
           mobile
-              ? '固件 1.1.4 上电自动开启蓝牙，默认码 000000，已改码请用自定义码。'
+              ? '固件 1.1.4 默认上电开启蓝牙，默认码 000000，已改码请用自定义码。'
               : ports.length == 1
                   ? '未检测到 NAVI USB 串口。可选择 BLE 后点击连接设备。'
                   : '已发现 ${ports.length - 1} 个 NAVI 串口',
@@ -248,9 +248,13 @@ class Desk extends ChangeNotifier {
           if (op == 'start' && driving)
             info(mobile ? '电机测试中，点停止或按板载 KEY 停机' : '电机测试中，按 Esc 或板载 KEY 停止');
         } else if (op == 'radio') {
-          if (arg == 'off' && port == 'BLE') {
-            clear();
-            info('已请求关闭蓝牙，长按 KEY 可重新开启');
+          if (arg == 'auto') {
+            info('已恢复上电自动开启蓝牙');
+            return null;
+          }
+          if (arg == 'disable' || (arg == 'off' && port == 'BLE')) {
+            if (port == 'BLE') clear();
+            info(arg == 'disable' ? '蓝牙将持续关闭，长按 KEY 可临时开启' : '蓝牙临时关闭，下次上电自动开启');
             return null;
           }
           final on = arg == 'on' && state['ble'] == 1;

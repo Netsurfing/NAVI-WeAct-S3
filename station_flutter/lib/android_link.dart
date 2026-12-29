@@ -41,6 +41,7 @@ class BleLink extends Link {
   @override
   void dispose() => unawaited(transport.close());
 
+  bool _supportsRadio = false;
   VerifiedImage? _selected;
   String? _selectedName;
 
@@ -86,11 +87,17 @@ class BleLink extends Link {
       await transport.open();
       try {
         final state = await _ask('status');
+        _supportsRadio = state.containsKey('ble_auto');
         return {'state':state,'legacy':false};
       } catch (_) {
         await transport.close();
         rethrow;
       }
+    }
+    if (op == 'radio' && _supportsRadio && ['off','disable','auto'].contains(arg)) {
+      final state = await _ask('radio $arg');
+      if (state['rc'] == 0 && arg != 'auto') await transport.close();
+      return {'state': state};
     }
     String cmd;
     if (op == 'volts' && RegExp(r'^[0-9]{1,6}$').hasMatch(arg)) {
@@ -176,6 +183,8 @@ Json? parseStateDatagram(List<int> data) {
   if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
     result['debug'] = text.contains('D 1 P ');
   }
+  final policy = RegExp(r'B ([01]) E ').firstMatch(text);
+  if (policy != null) result['ble_auto'] = int.parse(policy.group(1)!);
   final volts = RegExp(r'E ([0-9]{1,6}) L ').firstMatch(text);
   if (volts != null) result['volts'] = int.parse(volts.group(1)!);
   final led = RegExp(r'L ([0-9]{1,5}) (100|[0-9]{1,2}) ([01]) (-?[0-9]{1,5}) D ').firstMatch(text);

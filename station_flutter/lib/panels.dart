@@ -732,20 +732,37 @@ extension Panels on _ScreenState {
     final on = d.state['ble']==1;
     final usb = d.port != 'BLE';
     final supported = d.state.containsKey('volts');
-    final ok = usb && supported && d.ready && !d.active && d.state['debug'] != true;
+    final policy = d.state.containsKey('ble_auto');
+    final auto = d.state['ble_auto'] == 1;
+    final ok = (usb || policy) && supported && d.ready && !d.active && d.state['debug'] != true;
     final error = d.state['ble_error'] ?? 0;
     return card([
       heading(Icons.bluetooth,'低功耗蓝牙',tag(!d.online ? '未连接' : !supported ? '需升级' : on ? '已开启' : '已关闭',on?teal:muted)),
       gap(10),
-      txt(!supported ? '固件 1.1.4 上电自动开启蓝牙，默认码 000000。旧 Wi-Fi 固件请先通过 USB 升级。' :
+      txt(!supported ? '固件 1.1.4 默认上电开启蓝牙，默认码 000000。旧 Wi-Fi 固件请先通过 USB 升级。' :
         error!=0 ? radioErrorText(error) : usb ? '关闭蓝牙后可设置配对码。长按 KEY 2 秒开关蓝牙。' :
         '已连接 NAVI-S3。断开后可长按 KEY 2 秒关闭蓝牙。', size:13,color:muted),
-      if (usb && supported) ...[
+      if ((usb && supported) || policy) ...[
+        if (policy) ...[
+          gap(8),
+          txt(auto ? '上电自动开启 · 临时关闭仅本次有效' : '持续关闭中 · 长按 KEY 可临时开启',size:13,color:muted),
+        ],
         gap(12),
         Wrap(spacing:8,runSpacing:8,children:[
-          btn(on?'关闭蓝牙':'开启蓝牙',on?Icons.bluetooth_disabled:Icons.bluetooth,
-            ok ? ()=> d.request('radio',on?'off':'on') : null),
-          btn('设置配对码',Icons.key_rounded,ok && !on ? pair : null,light:true),
+          if (on || usb)
+            btn(!on ? (policy && !auto ? '临时开启' : '开启蓝牙') :
+                (policy && auto ? '临时关闭' : '关闭蓝牙'),
+              on?Icons.bluetooth_disabled:Icons.bluetooth,
+              ok ? ()=> d.request('radio',on?'off':'on') : null),
+          if (policy)
+            btn(auto?'持续关闭':'恢复上电开启',Icons.settings_power,
+              ok ? () async {
+                if (auto && !await confirm('持续关闭蓝牙','本次蓝牙连接会断开，重启也不会自动开启。可长按 KEY 2 秒临时开启，再恢复上电开启。','确认关闭')) return;
+                if (mounted && d.ready && d.state['ble_auto'] == (auto ? 1 : 0)) {
+                  await d.request('radio',auto?'disable':'auto');
+                }
+              } : null,light:true),
+          if (usb) btn('设置配对码',Icons.key_rounded,ok && !on ? pair : null,light:true),
         ])
       ]
     ],pad:16);
@@ -871,7 +888,7 @@ extension Panels on _ScreenState {
           gap(12),
           txt(
               mobile
-                  ? '通过 BLE 升级。固件 1.1.4 重启后蓝牙自动开启，请重新连接。'
+                  ? '通过 BLE 升级。持续关闭时，重启后长按 KEY 2 秒再重连。'
                   : '支持 USB 和 BLE 升级。查询或升级后需重新连接。',
               color: muted),
         ]),
@@ -995,7 +1012,7 @@ extension Panels on _ScreenState {
             heading(Icons.bluetooth, '首次无线连接'),
             gap(14),
             txt(
-              '1    固件 1.1.4 每次上电自动开启蓝牙。长按 KEY 2 秒可切换开关。\n\n2    仅开启目标板蓝牙，选择 BLE 并连接。在系统提示中输入 000000 或已保存的自定义码。\n\n3    默认码公开，建议停机后关闭蓝牙，通过 Windows USB 设置自己的 6 位配对码。',
+              '1    默认上电开启蓝牙。临时关闭在重启后失效，持续关闭需手动恢复。长按 KEY 2 秒可临时切换。\n\n2    仅开启目标板蓝牙，选择 BLE 并连接。在系统提示中输入 000000 或已保存的自定义码。\n\n3    默认码公开，建议停机后关闭蓝牙，通过 Windows USB 设置自己的 6 位配对码。',
               color: muted,
             ),
           ]),

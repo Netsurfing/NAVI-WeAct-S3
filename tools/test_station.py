@@ -84,7 +84,12 @@ class TestBench(unittest.TestCase):
         bridge.link = SimpleNamespace(usb=object(), legacy=False, ask=ask)
         self.assertEqual(bridge.handle('radio', 'on')['state']['ble'], 1)
         self.assertEqual(bridge.handle('radio', 'off')['state']['ble'], 0)
-        self.assertEqual(calls, ['radio on', 'radio off'])
+        bridge.handle('radio','disable')
+        bridge.handle('radio','auto')
+        self.assertEqual(calls, ['radio on', 'radio off','radio disable','radio auto'])
+        for flag in [0,1]:
+            self.assertEqual(station.decode(f'B {flag} E 0 L '.encode()+FRAME).ble_auto,flag)
+        self.assertFalse(hasattr(station.decode(FRAME),'ble_auto'))
         with self.assertRaises(ValueError):
             bridge.handle('radio', 'toggle')
         bridge.link.usb = None

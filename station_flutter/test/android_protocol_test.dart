@@ -24,6 +24,28 @@ void main() {
     );
     expect(state!['version'], '1.1.0');
   });
+  test('BLE policy is remembered and both off commands disconnect', () async {
+    final server = await _DebugServer.start();
+    server.version = '1.1.4';
+    final d = Desk(client:BleLink(transport:server));
+    addTearDown(d.dispose);
+    server.prefix = 'B 1 E 0 L ';
+    await d.request('connect','BLE');
+    expect(d.state['ble_auto'],1);
+    await d.request('radio','off');
+    expect(d.online,false);
+    await d.request('connect','BLE');
+    server.prefix = 'B 0 E 0 L ';
+    await d.request('radio','disable');
+    expect(d.online,false);
+    await d.request('connect','BLE');
+    expect(d.state['ble_auto'],0);
+    server.prefix = 'B 1 E 0 L ';
+    await d.request('radio','auto');
+    expect(d.online,true);
+    expect(d.state['ble_auto'],1);
+    expect(server.commands, ['status','radio off','status','radio disable','status','radio auto']);
+  });
   test('place LED status and commands over BLE', () async {
     final server = await _DebugServer.start();
     addTearDown(server.close);

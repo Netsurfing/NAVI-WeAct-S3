@@ -67,7 +67,7 @@ class Bridge:
         elif op == 'volts' and re.fullmatch('[0-9]{1,6}', arg) and (
                 arg == '0' or (1000 <= int(arg) <= 108001 and arg[-1] in '01')):
             cmd = 'volts ' + arg
-        elif op == 'radio' and self.link.usb and arg in ('on', 'off'):
+        elif op == 'radio' and self.link.usb and arg in ('on', 'off', 'disable', 'auto'):
             cmd = 'radio ' + arg
         elif op in ('replay', 'renew') and self.link.usb and not arg:
             cmd = op

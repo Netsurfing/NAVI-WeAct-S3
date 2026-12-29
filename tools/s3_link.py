@@ -12,6 +12,9 @@ def decode(data):
         raise ValueError('未收到完整 S3 状态')
     extra = re.search(rb'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ', data)
     motor = dict(zip(('dir', 'default_dir', 'preset', 'physical'), map(int, extra.groups()))) if extra else {}
+    policy = re.search(rb'B ([01]) E ', data)
+    if policy:
+        motor['ble_auto'] = int(policy[1])
     setting = re.search(rb'E ([0-9]{1,6}) L ', data)
     if setting:
         motor['volts'] = int(setting[1])

@@ -24,6 +24,7 @@ enum radio_action {
 	RADIO_ON,
 	RADIO_TOGGLE,
 	RADIO_RESTART,
+	RADIO_FINISH_OFF,
 };
 
 struct radio_request {
@@ -35,6 +36,41 @@ K_MSGQ_DEFINE(radio_jobs, sizeof(struct radio_request), 4, 4);
 K_SEM_DEFINE(radio_reply_sem, 0, 1);
 K_MUTEX_DEFINE(radio_command_lock);
 static atomic_t active;
+static atomic_t persist_off;
+#define OFF_MARKER PLACES_MOUNT "/ble.off"
+
+static int load_radio_policy(void)
+{
+	struct fs_dirent entry;
+	int rc = places_mounted() ? fs_stat(OFF_MARKER, &entry) : -EIO;
+	atomic_set(&persist_off, rc != -ENOENT);
+	return rc == -ENOENT ? 0 : rc;
+}
+
+static int save_radio_policy(bool off)
+{
+	int rc;
+	if (!places_mounted()) {
+		return -EIO;
+	}
+	if (off) {
+		struct fs_file_t file;
+		fs_file_t_init(&file);
+		rc = fs_open(&file, OFF_MARKER, FS_O_CREATE | FS_O_WRITE);
+		if (!rc) {
+			rc = fs_close(&file);
+		}
+	} else {
+		rc = fs_unlink(OFF_MARKER);
+		if (rc == -ENOENT) {
+			rc = 0;
+		}
+	}
+	if (!rc) {
+		atomic_set(&persist_off, off);
+	}
+	return rc;
+}
 static atomic_t booting = ATOMIC_INIT(1);
 static atomic_t reply_result;
 atomic_t radio_error;
@@ -302,6 +338,30 @@ static int apply_radio(enum radio_action action)
 	return rc;
 }
 
+/* Keep the motor reserved until the response has been read and the
+ * radio thread disconnects the central. Never wait for BT from GATT. */
+static int radio_policy(const char *arg)
+{
+	bool disable = !strcmp(arg, "disable");
+	bool restore = !strcmp(arg, "auto");
+	if (!disable && !restore && strcmp(arg, "off")) {
+		return -EINVAL;
+	}
+	if (atomic_get(&booting) || !motor_reserve_update()) {
+		return -EBUSY;
+	}
+	int rc = (disable || restore) ? save_radio_policy(disable) : 0;
+	if (!rc && !restore && radio_active()) {
+		struct radio_request request = {.action = RADIO_FINISH_OFF};
+		rc = k_msgq_put(&radio_jobs, &request, K_NO_WAIT);
+		if (!rc) {
+			return 0;
+		}
+	}
+	motor_release_update();
+	return rc;
+}
+
 /* USB/USB-shell entry. The BLE control thread owns all radio transitions. */
 static int radio_command(enum radio_action action)
 {
@@ -367,6 +427,9 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 		}
 	} else if (!strcmp(op, "tone")) {
 		rc = debug_audio(-1);
+	} else if (!strcmp(op, "radio") &&
+		   (wireless || !strcmp(arg, "auto") || !strcmp(arg, "disable"))) {
+		rc = radio_policy(arg);
 	} else if (!wireless && !strcmp(op, "radio")) {
 		if (!strcmp(arg, "on")) {
 			rc = radio_command(RADIO_ON);
@@ -419,8 +482,8 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 	int guard = guard_status(&threshold, &duration, &elapsed);
 	int ticks, percent, on;
 	int led_rc = place_led_status(&ticks, &percent, &on);
-	snprintk(out, size, "E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
+	snprintk(out, size, "B %d E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 !atomic_get(&persist_off), voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wireless && peer == challenge_peer ? challenge : 0);
 	return rc;
@@ -434,7 +497,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 SHELL_CMD_ARG_REGISTER(s3, NULL,
-		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/volts/pin/radio on|off",
+		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/volts/pin/radio on|off|disable|auto",
 		       command, 2, 1);
 
 static void server(void *a, void *b, void *c)
@@ -443,12 +506,21 @@ static void server(void *a, void *b, void *c)
 	/* Give RUN its boot window first. Reserving the motor here would
 	 * disarm a held switch or reject BLE when the vehicle resumes. */
 	k_msleep(550);
-	int startup_rc = setup_ble(true);
+	int startup_rc = load_radio_policy();
+	if (!startup_rc && !atomic_get(&persist_off)) {
+		startup_rc = setup_ble(true);
+	}
 	atomic_set(&radio_error, startup_rc);
 	atomic_clear(&booting);
 	LOG_INF("BLE startup result %d", startup_rc);
 	for (;;) {
 		k_msgq_get(&radio_jobs, &request, K_FOREVER);
+		if (request.action == RADIO_FINISH_OFF) {
+			k_msleep(1000);
+			atomic_set(&radio_error, setup_ble(false));
+			motor_release_update();
+			continue;
+		}
 		if (request.action == RADIO_RESTART) {
 			if (radio_active() && !atomic_get(&connected)) {
 				int rc = advertise();
