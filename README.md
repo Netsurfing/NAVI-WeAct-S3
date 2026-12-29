@@ -10,7 +10,7 @@ GPIO16 为外接地名指示灯，高电平有效，1 kHz PWM。普通低电流 
 
 ## 安装与更新
 
-- Windows x64 解压后运行 `NAVI-S3.exe`。支持原生 USB 和 Wi-Fi。Android ARM64 安装 APK，沿用旧调试证书。本次不构建 iOS。
+- Windows x64 解压后运行 `NAVI-S3.exe`。支持原生 USB 和 Wi-Fi。Android ARM64 安装 APK，沿用旧调试证书。
 - 手机使用 Wi-Fi。首次配置热点密码仍需电脑 USB，之后长按 KEY 2 秒开热点。已连接时，可短按 KEY 授权手机修改密码或关闭热点。
 - 旧版需手动安装一次。服务站启动时优先读取 GitHub Releases 的 navi-release.json，无法下载时回退到 GitHub API。顶栏云朵可重查、下载并校验 SHA-256。Windows 单独解压启动新版本，Android 交由系统确认。
 - 请先更新服务站到 1.6.1 或更新版本，以便自动识别三段式固件版本。下载固件后可离线点“读取缓存固件”。现有板只用 `navi-weact-update`，断开电机动力，试运行并确认。整片 `first-install` 会覆盖设置和语音。
@@ -29,7 +29,7 @@ GPIO16 为外接地名指示灯，高电平有效，1 kHz PWM。普通低电流 
 
 ## 自动发布
 
-主分支的源代码和工作流变更触发 [release.yml](.github/workflows/release.yml)，也可在 main 手动运行。发布新版本时同步提高 pubspec.yaml 的版本与构建号、lib/updates.dart 的 stationVersion、固件 VERSION，并更新 docs/release.md。固件使用主版本、次版本、修订号三段格式，VERSION_TWEAK 固定为 0。四项构建全部成功后，发布任务汇总六个文件和校验清单，已有标签不会覆盖。仓库 firmware 目录中的 +14 为历史测试基线，最新镜像见 Releases。
+主分支的源代码和工作流变更触发 [release.yml](.github/workflows/release.yml)，也可在 main 手动运行。发布新版本时同步提高 pubspec.yaml 的版本与构建号、lib/updates.dart 的 stationVersion、固件 VERSION，并更新 docs/release.md。固件使用主版本、次版本、修订号三段格式，VERSION_TWEAK 固定为 0。三项构建全部成功后，发布任务汇总四个安装和升级包和校验清单，已有标签不会覆盖。仓库 firmware 目录中的 +14 为历史测试基线，最新镜像见 Releases。
 
 Flutter 3.47.6 使用锁定依赖。独立签名任务分别使用仓库 Actions Secrets 中的 ANDROID_DEBUG_KEYSTORE_BASE64 和 MCUBOOT_KEY_BASE64。编译阶段不读取私钥。安卓包校验证书指纹、包名及 ARM64 架构，MCUboot 镜像校验签名、分区与语音文件系统。
 
@@ -39,7 +39,7 @@ Flutter 3.47.6 使用锁定依赖。独立签名任务分别使用仓库 Actions
 | --- | --- |
 | [apps/navi-weact](apps/navi-weact) | 固件、板级引脚、分区和 MCUboot 配置 |
 | [apps/u13t-zephyr](apps/u13t-zephyr) · [modules/max98357a](modules/max98357a) | 读卡和音频驱动 |
-| [station_flutter](station_flutter) | Android、iOS 与 Windows 客户端、协议和界面测试 |
+| [station_flutter](station_flutter) | Android 与 Windows 客户端、协议和界面测试 |
 | [tools](tools) | 桌面通信桥、固件打包和离线测试 |
 | [firmware](firmware) | 历史镜像、语音包、验签公钥和 +10 协议测试样本 |
 

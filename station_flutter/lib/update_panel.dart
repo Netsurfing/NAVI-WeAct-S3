@@ -44,9 +44,7 @@ extension UpdatePanel on _ScreenState {
                             if (app != null &&
                                 newer(app.version, stationVersion))
                               btn(
-                                  io.Platform.isIOS
-                                      ? '下载未签名 IPA  v${app.version}'
-                                      : '更新至 v${app.version}',
+                                  '更新至 v${app.version}',
                                   Icons.download_rounded,
                                   blocked || d.online
                                       ? null
@@ -63,8 +61,6 @@ extension UpdatePanel on _ScreenState {
                             else if (app != null)
                               txt('当前服务站已是最新版本', color: teal),
                             if (d.online) txt('更新服务站前请先断开设备连接。', color: muted),
-                            if (io.Platform.isIOS)
-                              txt('iPhone 和 iPad 的真机包需另行签名。', color: muted),
                             const Divider(height: 28),
                             txt('开发板   ${board ?? "未连接"}',
                                 size: 16, weight: FontWeight.bold),

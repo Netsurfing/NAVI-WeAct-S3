@@ -30,13 +30,12 @@ void main() {
       'prerelease': false,
       'assets': [
         fw,
-        asset('NAVI-S3-iOS-1.5.0-unsigned.ipa'),
         asset('NAVI-S3-Flutter-1.5.0-Windows-x64.zip'),
         asset('NAVI-S3-Android-1.5.0-arm64.apk'),
         asset('navi-weact-first-install-1.0.9+16.bin')
       ]
     };
-    for (final platform in ['ios', 'windows', 'android']) {
+    for (final platform in ['windows', 'android']) {
       final release = Release.parse(data, platform);
       expect(release.app?.version, '1.5.0');
       expect(release.firmware?.version, '1.0.9+16');
@@ -45,14 +44,14 @@ void main() {
       asset('navi-weact-update-1.1.0.bin'),
       asset('navi-weact-first-install-1.1.0.bin'),
     ]};
-    for (final platform in ['ios', 'windows', 'android']) {
+    for (final platform in ['windows', 'android']) {
       final firmware = Release.parse(plain, platform).firmware!;
       expect(firmware.version, '1.1.0');
       expect(firmware.name, 'navi-weact-update-1.1.0.bin');
     }
     final dir = await Directory.systemTemp.createTemp('navi-test');
     final file = File('${dir.path}/test.bin');
-    final item = Release.parse(data, 'ios').firmware!;
+    final item = Release.parse(data, 'android').firmware!;
     await file.writeAsBytes([1, 2, 3]);
     expect(await item.matches(file), isTrue);
     await file.writeAsBytes([1, 2, 4]);

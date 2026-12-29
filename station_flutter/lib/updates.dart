@@ -50,7 +50,6 @@ class Release {
     final expected = switch (platform) {
       'windows' => 'NAVI-S3-Flutter-$version-Windows-x64.zip',
       'android' => 'NAVI-S3-Android-$version-arm64.apk',
-      'ios' => 'NAVI-S3-iOS-$version-unsigned.ipa',
       _ => throw UnsupportedError(platform),
     };
     Asset? app, firmware;
@@ -87,7 +86,7 @@ class Release {
 
 Future<Directory> updateDirectory() async {
   final env = Platform.environment;
-  final path = (Platform.isAndroid || Platform.isIOS)
+  final path = Platform.isAndroid
       ? (await _platform.invokeMethod<String>('directory'))!
       : '${env["LOCALAPPDATA"]!}/NAVI-S3/updates';
   return Directory(path).create(recursive: true);
@@ -234,8 +233,6 @@ class Updates extends ChangeNotifier {
       if (Platform.isAndroid) {
         final started = await _platform.invokeMethod<bool>('install');
         message = started == true ? '请在系统安装器中确认更新' : '授权后返回，再点一次更新即可安装';
-      } else if (Platform.isIOS) {
-        message = '已存入“文件 → 我的 iPhone/iPad → NAVI S3 → NAVI”。未签名 IPA 需自行签名安装。';
       } else {
         final folder = await file.parent.createTemp('v${asset.version}-');
         final result = await Process.run('powershell.exe', [

@@ -8,7 +8,7 @@ import 'firmware_image.dart';
 import 'link.dart';
 import 'mcumgr.dart';
 
-/// Android and iOS companion transport. The phone joins the board's WPA2 hotspot and
+/// Android companion transport. The phone joins the board's WPA2 hotspot and
 /// talks directly to the ESP32-S3 over UDP; no desktop helper is involved.
 class AndroidLink extends Link {
   AndroidLink({

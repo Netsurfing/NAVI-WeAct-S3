@@ -9,7 +9,7 @@ import 'updates.dart' show newer;
 
 export 'link.dart' show Json, Link;
 
-bool get mobile => Platform.isAndroid || Platform.isIOS;
+bool get mobile => Platform.isAndroid;
 
 String? passphraseIssue(String value) {
   final units = value.codeUnits;
