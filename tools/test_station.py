@@ -98,6 +98,18 @@ class TestBench(unittest.TestCase):
         with self.assertRaises(ValueError):
             bridge.handle('radio', 'on')
 
+    def test_levels(self):
+        from types import SimpleNamespace
+        from s3_bridge import Bridge
+        b=Bridge()
+        cmds=[]
+        b.link=SimpleNamespace(usb=True, legacy=False, ask=lambda cmd: cmds.append(cmd) or station.decode(b'T 4000 R 0 B 1 E 0 L '+FRAME))
+        self.assertEqual(b.handle('levels','0300004000010')['state']['start_mv'],4000)
+        for bad in ['0300003000010','0300002999010','0300010801010','0300004000000','0300004000601']:
+            with self.assertRaises(ValueError):
+                b.handle('levels',bad)
+        self.assertEqual(cmds,['levels 0300004000010'])
+
     def test_pin_and_voltage(self):
         from types import SimpleNamespace
         from s3_bridge import Bridge

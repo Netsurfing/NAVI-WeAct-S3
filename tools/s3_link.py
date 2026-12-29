@@ -12,6 +12,9 @@ def decode(data):
         raise ValueError('未收到完整 S3 状态')
     extra = re.search(rb'M ([01]) ([01]) (100|[0-9]{1,2}) ([01]) S3 ', data)
     motor = dict(zip(('dir', 'default_dir', 'preset', 'physical'), map(int, extra.groups()))) if extra else {}
+    threshold = re.search(rb'T ([0-9]{1,5}) R ', data)
+    if threshold:
+        motor['start_mv'] = int(threshold[1])
     motor['resume_wait'] = b'R 1 B ' in data
     policy = re.search(rb'B ([01]) E ', data)
     if policy:
@@ -46,7 +49,7 @@ class Link:
     def ask(self, cmd):
         self.usb.reset_input_buffer()
         self.usb.write(('s3 ' + cmd + '\r').encode())
-        timeout = 5 if cmd.startswith('radio ') else 3 if cmd.startswith(('pin ', 'volts ', 'volume', 'preset', 'guard', 'led ')) else .65
+        timeout = 5 if cmd.startswith('radio ') else 3 if cmd.startswith(('pin ', 'volts ', 'volume', 'preset', 'guard', 'levels', 'led ')) else .65
         end = time.monotonic() + timeout
         reply = b''
         while time.monotonic() < end:

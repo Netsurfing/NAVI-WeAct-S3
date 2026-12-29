@@ -25,7 +25,7 @@ stubs = r"""
 #define k_mutex_lock(...)
 #define k_mutex_unlock(...)
 #define store_drive(x) 0
-#define write_guard(x) 0
+#define write_guard(x,start) 0
 #define write_voltage(x) 0
 static int64_t fake_ms;
 #define k_uptime_get() fake_ms
@@ -78,12 +78,19 @@ static int usb(char *op,char *arg){
 static void advance(int n){while(n--){fake_ms++;motor_sample(4000,0);}}
 int main(void){
     ready=true;
-    configure_guard(3000001);
+    configure_guard(3000001,0);
     advance(120);
     assert(usb("replay","")==-ENODATA);
     char response[256];
 #define BLE(peer,op,arg) dispatch(op,arg,peer,response,sizeof response)
     assert(!BLE(1,"status",""));
+    assert(strstr(response,"T 3001 R 0 B "));
+    assert(usb("levels","0300003000001")<0);
+    assert(usb("levels","0300003900601")<0);
+    assert(!usb("levels","0300003900001") && start_mv==3900 && limit_mv==3000);
+    assert(!BLE(1,"levels","0300003800001") && start_mv==3800);
+    assert(strstr(response,"T 3800 R 0 B "));
+    advance(120);
     assert(BLE(1,"replay","1")<0 && !awake);
     ap_enabled=true;
     assert(!load_radio_policy() && !persist_off);

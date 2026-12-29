@@ -113,6 +113,14 @@ class BleLink extends Link {
             (RegExp(r'^[0-9]{1,5},(100|[0-9]{1,2})$').hasMatch(arg) &&
                 int.parse(arg.split(',').first) <= 36001))) {
       cmd = 'led $arg';
+    } else if (op == 'levels' && RegExp(r'^[0-9]{13}$').hasMatch(arg)) {
+      final low = int.parse(arg.substring(0,5));
+      final high = int.parse(arg.substring(5,10));
+      final ticks = int.parse(arg.substring(10));
+      if (low < 2700 || high <= low || high > 10800 || ticks < 1 || ticks > 600) {
+        throw const FormatException('启动电压须高于保护电压，稳定时间须为 0.1–60 秒');
+      }
+      cmd = 'levels $arg';
     } else if (op == 'guard' && RegExp(r'^[0-9]{7,8}$').hasMatch(arg)) {
       cmd = 'guard $arg';
     } else if (op == 'start' ||
@@ -183,6 +191,8 @@ Json? parseStateDatagram(List<int> data) {
   if (text.contains('D 0 P ') || text.contains('D 1 P ')) {
     result['debug'] = text.contains('D 1 P ');
   }
+  final threshold = RegExp(r'T ([0-9]{1,5}) R ').firstMatch(text);
+  if (threshold != null) result['start_mv'] = int.parse(threshold[1]!);
   result['resume_wait'] = text.contains('R 1 B ');
   final policy = RegExp(r'B ([01]) E ').firstMatch(text);
   if (policy != null) result['ble_auto'] = int.parse(policy.group(1)!);

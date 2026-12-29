@@ -55,6 +55,17 @@ void main() {
     expect(d.state['ble_auto'],1);
     expect(server.commands, ['status','radio off','status','radio disable','status','radio auto']);
   });
+  test('BLE transmits both thresholds in one 20 byte command', () async {
+    final server = await _DebugServer.start();
+    server.prefix = 'T 4000 R 0 B 1 E 0 L ';
+    final link = BleLink(transport:server);
+    final state = (await link.call('levels','0300004000010',(_){}))['state'];
+    expect(state['start_mv'],4000);
+    expect(server.commands.single,'levels 0300004000010');
+    expect(server.commands.single.length,20);
+    await expectLater(link.call('levels','0300003000010',(_){}),throwsFormatException);
+    expect(server.commands.length,1);
+  });
   test('place LED status and commands over BLE', () async {
     final server = await _DebugServer.start();
     addTearDown(server.close);

@@ -41,7 +41,7 @@ static int64_t clock_ms;
 static int fault, key, awake, pulse, backpulse, run, stored;
 static int voltage=7900, saved_guard;
 static int write_voltage(uint32_t v) { return 0; }
-static int write_guard(uint32_t v) { saved_guard=v; return 0; }
+static int write_guard(uint32_t v,uint32_t start) { saved_guard=v; return 0; }
 static int store_drive(uint8_t v) { stored=v; return 0; }
 static struct { int period; } drive = {50000}, back = {50000};
 #define k_uptime_get() clock_ms
@@ -156,8 +156,8 @@ int simulate_motor(void) {
     ready=true;
     supply(15);
     CHECK(motor_cmd("start",20)<0 && !target);
-    CHECK(guard_save(2699001)<0 && guard_save(7000000)<0 && guard_save(7000601)<0);
-    CHECK(!guard_save(7000001) && saved_guard==7000001);
+    CHECK(guard_save(2699001,0)<0 && guard_save(7000000,0)<0 && guard_save(7000601,0)<0);
+    CHECK(!guard_save(7000001,0) && saved_guard==7000001);
     supply(10);
     CHECK(motor_cmd("start",20)<0);
     voltage=7000; supply(1); voltage=7900; supply(10);
@@ -166,7 +166,7 @@ int simulate_motor(void) {
     CHECK(motor_reserve_update() && motor_cmd("start",25)<0);
     motor_release_update();
     CHECK(!motor_cmd("start",100) && awake && !motor_reserve_update());
-    CHECK(guard_save(7000002)<0);
+    CHECK(guard_save(7000002,0)<0);
     supply(100);
     CHECK(actual==50 && !motor_cmd("keep",100));
     supply(100);
@@ -248,7 +248,7 @@ int simulate_motor(void) {
     run=0; presses(5,0); CHECK(!motor_save(0));
     presses(5,0); run=1; presses(10,0); CHECK(!target);
     run=0; presses(5,0);
-    CHECK(!motor_save(100) && !guard_save(7000002));
+    CHECK(!motor_save(100) && !guard_save(7000002,0));
     voltage=7000; presses(30,0); run=1; presses(40,0);
     CHECK(pending && !target && !awake);
     voltage=7800; presses(18,0); CHECK(!target);
@@ -271,7 +271,7 @@ int simulate_motor(void) {
     run=0; voltage=8100; presses(125,0);
     for(int i=0;i<3;i++) { presses(5,1);presses(8,0); }
     CHECK(motor_debug());
-    CHECK(motor_save(32)<0 && motor_cmd("start",30)<0 && guard_save(7100002)<0);
+    CHECK(motor_save(32)<0 && motor_cmd("start",30)<0 && guard_save(7100002,0)<0);
     presses(5,1); presses(8,0); presses(80,1);
     CHECK(!jogging && !target && !awake);
     presses(45,0);
@@ -289,8 +289,25 @@ int simulate_motor(void) {
     CHECK(!voltage_save(40001) && voltage_setting()==40001);
     CHECK(voltage_save(40002)<0 && voltage_save(108011)<0);
     CHECK(voltage_duty(8000)==50 && voltage_duty(6000)==67 && voltage_duty(3500)==100);
-    configure_guard(2700100);
-    bool waiting; int threshold, duration, elapsed;
+    configure_guard(3000010,0); CHECK(start_mv==3001 && stable_ms==1000);
+    CHECK(guard_save(3000001,3000)<0 && guard_save(3000001,2900)<0);
+    CHECK(guard_save(3000001,10801)<0 && !guard_save(3000001,5000));
+    CHECK(guard_save(3000001,0)<0);
+    voltage=2900; presses(50,0); int slow= motor_green_period();
+    voltage=4200; presses(50,0); int mid= motor_green_period();
+    voltage=4999; presses(50,0); CHECK(slow>mid && mid>motor_green_period());
+    CHECK(!qualified(clock_ms) && motor_green_period()>0);
+    voltage=5000; presses(1,0); CHECK(motor_green_period()==0 && !qualified(clock_ms));
+    presses(10,0); CHECK(qualified(clock_ms));
+    run=1; presses(6,0); CHECK(physical && actual==1);
+    voltage=4000; presses(10,0); CHECK(physical && actual>1 && !qualified(clock_ms));
+    voltage=3000; presses(1,0); CHECK(!target && !awake);
+    voltage=4100; presses(100,0); CHECK(!target);
+    disarm(); boot_pending=true; presses(120,0); CHECK(!target && boot_pending);
+    voltage=5000; presses(1,0); CHECK(physical && !actual);
+    run=0; presses(1,0); CHECK(!target); presses(100,0);
+    configure_guard(2700100,0);
+    bool waiting; int threshold, start_level, duration, elapsed;
     for(int cancel=0;cancel<4;cancel++){
         disarm(); boot_pending=true; run=1; voltage=2500;
         presses(120,0); CHECK(boot_pending && !awake && !target);
@@ -303,9 +320,9 @@ int simulate_motor(void) {
     }
     disarm(); boot_pending=true; run=1; voltage=2700;
     presses(6000,0); CHECK(boot_pending && pushed==4 && !awake && !actual);
-    CHECK(guard_status(&threshold,&duration,&elapsed,&waiting)==2 && waiting && !motor_can_start());
+    CHECK(guard_status(&threshold,&start_level,&duration,&elapsed,&waiting)==2 && waiting && motor_green_period()>0);
     motor_sample(0,-EIO); clock_ms+=2000; poll_run(0);
-    CHECK(guard_status(&threshold,&duration,&elapsed,&waiting)==1 && waiting);
+    CHECK(guard_status(&threshold,&start_level,&duration,&elapsed,&waiting)==1 && waiting);
     CHECK(!target && !awake);
     voltage=8000; presses(2,0); CHECK(physical && actual==0 && !boot_pending);
     for(int step=1;step<=50;step++) {
@@ -324,10 +341,10 @@ int simulate_motor(void) {
     presses(4,0); CHECK(physical && !actual);
     presses(20,0); CHECK(actual==10);
     run=0; presses(1,0); CHECK(!target && !actual && !awake);
-    presses(1050,0); CHECK(motor_can_start());
-    fault=1; CHECK(!motor_can_start()); fault=0;
-    key=1; CHECK(!motor_can_start()); key=0;
-    run=1; presses(6,0); CHECK(actual==1 && !motor_can_start());
+    presses(1050,0); CHECK(motor_green_period()==0);
+    fault=1; CHECK(motor_green_period()<0); fault=0;
+    key=1; CHECK(motor_green_period()==0); key=0;
+    run=1; presses(6,0); CHECK(actual==1 && motor_green_period()<0);
     motor_sample(0,-EIO); CHECK(!target && !actual && !awake);
     run=0; presses(6,0); CHECK(!voltage_save(0));
     CHECK(!lit && ticks==10 && percent==50);

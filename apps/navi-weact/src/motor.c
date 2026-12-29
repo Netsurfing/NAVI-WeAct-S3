@@ -42,41 +42,57 @@ static uint8_t load_drive(void)
 #define GUARD_FILE PLACES_MOUNT "/guard.bin"
 #define GUARD_TEMP PLACES_MOUNT "/guard.tmp"
 
-static int write_pair(const char *temp, const char *file_path, uint32_t value)
+static int write_pair(const char *temp, const char *file_path, uint32_t value, uint32_t start)
 {
 	struct fs_file_t file;
-	uint32_t words[] = {value, ~value};
+	/* Mark the extended format so an incomplete record cannot be
+	 * interpreted as an old single threshold. */
+	uint32_t tagged = start ? value | 0x80000000U : value;
+	uint32_t words[] = {tagged, ~tagged, start, ~start};
+	size_t size = start ? sizeof(words) : 2 * sizeof(uint32_t);
 	fs_file_t_init(&file);
 	int rc = fs_open(&file, temp, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
 	if (rc) {
 		return rc;
 	}
-	ssize_t n = fs_write(&file, words, sizeof(words));
+	ssize_t n = fs_write(&file, words, size);
 	rc = fs_close(&file);
-	return rc || n != sizeof(words) ? -EIO : fs_rename(temp, file_path);
+	return rc || n != size ? -EIO : fs_rename(temp, file_path);
 }
 
-static int read_pair(const char *file_path)
+static int read_pair(const char *file_path, int *start)
 {
 	struct fs_file_t file;
-	uint32_t words[3];
+	uint32_t words[5];
 	fs_file_t_init(&file);
 	if (fs_open(&file, file_path, FS_O_READ)) {
 		return 0;
 	}
 	ssize_t n = fs_read(&file, words, sizeof(words));
-	return !fs_close(&file) && n == 8 && words[0] == ~words[1] ? (int)words[0] : 0;
+	if (fs_close(&file) || (n != 8 && n != 16) || words[0] != ~words[1]) {
+		return 0;
+	}
+	if ((n == 16) != !!(words[0] & 0x80000000U)) {
+		return 0;
+	}
+	if (n == 16) {
+		if (!start || !words[2] || words[2] > 10800 || words[2] != ~words[3]) {
+			return 0;
+		}
+		*start = words[2];
+	}
+	return (int)(words[0] & 0x7fffffffU);
 }
 
-static int write_guard(uint32_t value)
+static int write_guard(uint32_t value, uint32_t start)
 {
-	return write_pair(GUARD_TEMP, GUARD_FILE, value);
+	return write_pair(GUARD_TEMP, GUARD_FILE, value, start);
 }
 
 #define VOLT_FILE PLACES_MOUNT "/volts.bin"
 static int write_voltage(uint32_t value)
 {
-	return write_pair(PLACES_MOUNT "/volts.tmp", VOLT_FILE, value);
+	return write_pair(PLACES_MOUNT "/volts.tmp", VOLT_FILE, value, 0);
 }
 
 #define USER DT_PATH(zephyr_user)
@@ -131,7 +147,7 @@ int motor_settings(int *saved, int *speed, int *local)
 }
 static int target, actual, failed;
 static int64_t deadline, inhibit_until;
-static int limit_mv, stable_ms, last_mv;
+static int limit_mv, start_mv, stable_ms, last_mv;
 static int64_t high_since = -1, last_sample = -1, next_step;
 static bool limiting;
 #define SAMPLE_TIMEOUT 40
@@ -331,16 +347,23 @@ static bool guard_valid(int packed)
 	       packed % 1000 >= 1 && packed % 1000 <= 600;
 }
 
-static void configure_guard(int packed)
+/* Older settings used a strict > comparison in whole millivolts. */
+static bool valid_start(int packed, int start)
+{
+	return guard_valid(packed) && start > packed / 1000 && start <= 10800;
+}
+
+static void configure_guard(int packed, int start)
 {
 	limit_mv = packed / 1000;
+	start_mv = start ? start : limit_mv + 1;
 	stable_ms = (packed % 1000) * 100;
 	high_since = -1;
 }
 
-int guard_save(int packed)
+int guard_save(int packed, int start)
 {
-	if (!guard_valid(packed)) {
+	if (!guard_valid(packed) || (start && !valid_start(packed, start))) {
 		return -EINVAL;
 	}
 	k_mutex_lock(&lock, K_FOREVER);
@@ -349,13 +372,18 @@ int guard_save(int packed)
 		k_mutex_unlock(&lock);
 		return -EBUSY;
 	}
+	/* Legacy clients may not silently collapse an independent start level. */
+	if (!start && start_mv > limit_mv + 1) {
+		k_mutex_unlock(&lock);
+		return -EINVAL;
+	}
 	reserved = true;
 	disarm();
 	k_mutex_unlock(&lock);
-	int rc = write_guard(packed);
+	int rc = write_guard(packed, start);
 	k_mutex_lock(&lock, K_FOREVER);
 	if (!rc) {
-		configure_guard(packed);
+		configure_guard(packed, start);
 	}
 	reserved = false;
 	k_mutex_unlock(&lock);
@@ -373,32 +401,35 @@ static bool qualified(int64_t now)
 	       last_sample - high_since >= stable_ms;
 }
 
-/* Idle indication follows the same interlocks as a station start.
- * A past stop code is not a live fault once the input recovers. */
-bool motor_can_start(void)
+/* Voltage indication is independent of the normal start delay.
+ * -1: unavailable, 0: solid green, positive: period in 100 ms ticks. */
+int motor_green_period(void)
 {
 	k_mutex_lock(&lock, K_FOREVER);
-	int64_t now = k_uptime_get();
-	bool ok = ready && !reserved && !debug_mode && !target && !brake_until &&
-		  !boot_pending && now >= inhibit_until && now >= coast_until &&
-		  gpio_pin_get_dt(&run) == 0 && gpio_pin_get_dt(&key) == 0 &&
-		  gpio_pin_get_dt(&fault) == 0 && qualified(now);
+	int period = -1;
+	if (ready && !target && !brake_until && !debug_mode && !reserved &&
+	    start_mv && fresh(k_uptime_get()) && gpio_pin_get_dt(&fault) == 0) {
+		int gap = start_mv - last_mv;
+		period = gap <= 0 ? 0 : 4 + gap * 20 / start_mv;
+	}
 	k_mutex_unlock(&lock);
-	return ok;
+	return period;
 }
 
-int guard_status(int *mv, int *ms, int *elapsed, bool *resuming)
+int guard_status(int *mv, int *start, int *ms, int *elapsed, bool *resuming)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	int64_t now = k_uptime_get();
 	*resuming = boot_pending;
 	*mv = limit_mv;
+	*start = start_mv;
 	*ms = stable_ms;
 	*elapsed = high_since < 0 || !fresh(now) ? 0 :
 		   (int)MIN(last_sample - high_since, stable_ms);
 	/* Unset, sensor unavailable, low, timing, ready, regulating, waiting switch held. */
-	int state = !limit_mv ? 0 : !fresh(now) ? 1 : last_mv <= limit_mv ? 2 :
-		    !qualified(now) ? (pending ? 6 : 3) : limiting ? 5 : 4;
+	int state = !limit_mv ? 0 : !fresh(now) ? 1 :
+		    target ? (limiting ? 5 : 4) : last_mv < start_mv ? 2 :
+		    !qualified(now) ? (pending ? 6 : 3) : 4;
 	k_mutex_unlock(&lock);
 	return state;
 }
@@ -493,15 +524,15 @@ void motor_sample(int mv, int error)
 	int64_t now = k_uptime_get();
 	bool gap = !fresh(now);
 	int drop = gap ? 0 : last_mv - mv;
-	if (gap || error || !limit_mv || mv <= limit_mv) {
+	if (gap || error || !limit_mv || mv < start_mv) {
 		high_since = -1;
-		if (target || brake_until) {
-			stop_locked(error || gap ? -ETIMEDOUT : -ERANGE);
-		}
+	}
+	if ((target || brake_until) && (gap || error || !limit_mv || mv <= limit_mv)) {
+		stop_locked(error || gap ? -ETIMEDOUT : -ERANGE);
 	}
 	last_sample = error ? -1 : now;
 	last_mv = mv;
-	if (!error && limit_mv && mv > limit_mv && high_since < 0) {
+	if (!error && limit_mv && mv >= start_mv && high_since < 0) {
 		high_since = now;
 	}
 	tick(now);
@@ -578,7 +609,7 @@ static void poll_run(int down)
 		if (pushed < 4) {
 			pushed++;
 		}
-		if (pushed == 4 && fresh(now) && limit_mv && last_mv > limit_mv) {
+		if (pushed == 4 && fresh(now) && limit_mv && last_mv >= start_mv) {
 			start_locked(100, now, true);
 		}
 	} else if (!pressed) {
@@ -704,11 +735,12 @@ static void monitor(void *a, void *b, void *c)
 		&& pwm_is_ready_dt(&drive) && !pwm_set_pulse_dt(&drive, 0) && button_ok;
 	bool boot_run = ready && gpio_pin_get_dt(&run) == 1 && gpio_pin_get_dt(&key) == 0;
 	restore_drive(load_drive());
-	int config = read_pair(GUARD_FILE);
-	if (guard_valid(config)) {
-		configure_guard(config);
+	int start = 0;
+	int config = read_pair(GUARD_FILE, &start);
+	if (guard_valid(config) && (!start || valid_start(config, start))) {
+		configure_guard(config, start);
 	}
-	int voltage = read_pair(VOLT_FILE);
+	int voltage = read_pair(VOLT_FILE, NULL);
 	if (voltage_valid(voltage)) {
 		desired_mv = voltage / 10;
 		resume_enabled = voltage % 10;

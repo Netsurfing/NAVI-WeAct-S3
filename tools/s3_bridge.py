@@ -76,6 +76,9 @@ class Bridge:
         elif op == 'led' and (arg in ('test', 'off') or (
                 re.fullmatch('[0-9]{1,5},(100|[0-9]{1,2})', arg) and int(arg.split(',')[0]) <= 36001)):
             cmd = 'led ' + arg
+        elif op == 'levels' and re.fullmatch('[0-9]{13}', arg) and (
+                2700 <= int(arg[:5]) < int(arg[5:10]) <= 10800 and 1 <= int(arg[10:]) <= 600):
+            cmd = 'levels ' + arg
         elif op == 'guard' and re.fullmatch('[0-9]{7,8}', arg):
             cmd = 'guard ' + arg
         elif op in ('start', 'keep', 'volume', 'shunt', 'dir', 'preset') and re.fullmatch('[0-9]{1,4}', arg):

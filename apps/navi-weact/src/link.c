@@ -506,8 +506,20 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 		rc = motor_cmd(op, value);
 	} else if (!strcmp(op, "led")) {
 		rc = place_led_command(arg);
+	} else if (!strcmp(op, "levels") && strlen(arg) == 13 &&
+		   strspn(arg, "0123456789") == 13) {
+		/* Five digits per voltage (mV), three for tenths of a second. */
+		int ticks = atoi(arg + 10);
+		char field[6] = {0};
+		memcpy(field, arg + 5, 5);
+		int start = atoi(field);
+		memcpy(field, arg, 5);
+		int protect = atoi(field);
+		if (start && ticks) {
+			rc = guard_save(protect * 1000 + ticks, start);
+		}
 	} else if (!strcmp(op, "guard") && end != arg && !*end && value > 0 && value <= 10800600) {
-		rc = guard_save(value);
+		rc = guard_save(value, 0);
 	} else if (valid && !strcmp(op, "preset")) {
 		rc = motor_save(value);
 	} else if (valid && !strcmp(op, "keep")) {
@@ -528,13 +540,13 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 	struct reading r = ina_reading();
 	int saved, speed, local;
 	int dir = motor_settings(&saved, &speed, &local);
-	int threshold, duration, elapsed;
+	int threshold, start_mv, duration, elapsed;
 	bool resuming;
-	int guard = guard_status(&threshold, &duration, &elapsed, &resuming);
+	int guard = guard_status(&threshold, &start_mv, &duration, &elapsed, &resuming);
 	int ticks, percent, on;
 	int led_rc = place_led_status(&ticks, &percent, &on);
-	snprintk(out, size, "R %d B %d E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 resuming, !atomic_get(&persist_off), voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
+	snprintk(out, size, "T %d R %d B %d E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 start_mv, resuming, !atomic_get(&persist_off), voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
 		 radio_active(), (int)atomic_get(&radio_error), wireless && peer == challenge_peer ? challenge : 0);
 	return rc;
@@ -548,7 +560,7 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 SHELL_CMD_ARG_REGISTER(s3, NULL,
-		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/volts/pin/radio on|off|disable|auto",
+		       "status/led ticks,percent|test|off/guard/levels/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/volts/pin/radio on|off|disable|auto",
 		       command, 2, 1);
 
 static void server(void *a, void *b, void *c)

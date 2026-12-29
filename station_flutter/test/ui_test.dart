@@ -292,6 +292,33 @@ void main() {
     expect(link.calls, isNot(contains('start')));
   });
 
+  testWidgets('separate protection and startup thresholds on phone', (t) async {
+    t.view.physicalSize = const Size(360,740);
+    t.view.devicePixelRatio = 1;
+    final link = Mock();
+    final d = Desk(client:link);
+    await t.pumpWidget(Navi(model:d));
+    await d.request('connect','BLE');
+    d.change(() => d.state.addAll({'start_mv':3001,'limit_mv':3000}));
+    await t.pumpAndSettle();
+    final button = find.text('设置电压和时间');
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await t.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    expect(fields,findsNWidgets(3));
+    await t.enterText(fields.at(1),'2.999');
+    await t.pumpAndSettle();
+    expect(find.textContaining('请填更高'),findsOneWidget);
+    await t.enterText(fields.at(1),'4.000');
+    await t.pumpAndSettle();
+    await t.tap(find.text('保存保护设置'));
+    await t.pumpAndSettle();
+    expect(link.calls.last,'levels');
+    expect(link.args.last,'0300004000020');
+    expect(link.calls, isNot(contains('start')));
+  });
   testWidgets('reverse then save physical duty without starting', (t) async {
     t.view.physicalSize = const Size(1200, 790);
     t.view.devicePixelRatio = 1;

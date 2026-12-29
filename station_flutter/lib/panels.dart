@@ -282,17 +282,23 @@ extension Panels on _ScreenState {
   Future<void> editGuard() async {
     final mv = d.state['limit_mv'] as int;
     final ms = d.state['stable_ms'] as int;
+    final startMv = d.state['start_mv'] as int?;
+    final split = startMv != null;
+    var startText = !split || startMv == 0 ? '' : (startMv / 1000).toStringAsFixed(3);
     var volts = mv == 0 ? '' : (mv / 1000).toStringAsFixed(3);
     var seconds = ms == 0 ? '' : (ms / 1000).toStringAsFixed(1);
-    final result = await showDialog<int>(
+    final result = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (context, refresh) {
         final v = double.tryParse(volts) ?? 0;
+        final start = double.tryParse(startText) ?? 0;
+        final startOk = RegExp(r'^[0-9]{1,2}(\.[0-9]{1,3})?$').hasMatch(startText) &&
+            start > v && start <= 10.8;
         final t = double.tryParse(seconds) ?? 0;
         final valid = RegExp(r'^[0-9]{1,2}(\.[0-9]{1,3})?$').hasMatch(volts) &&
             RegExp(r'^[0-9]{1,2}(\.[0-9])?$').hasMatch(seconds) &&
             v >= 2.7 &&
-            v <= 10.8 &&
+            v <= 10.8 && (!split || startOk) &&
             t >= 0.1 &&
             t <= 60;
         return AlertDialog(
@@ -303,25 +309,38 @@ extension Panels on _ScreenState {
               initialValue: volts,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: '电压门槛',
+              decoration: InputDecoration(
+                  labelText: split ? '保护电压' : '电压门槛',
                   suffixText: 'V',
-                  helperText: '2.700 – 10.800 V'),
+                  helperText: split ? '2.700 – 10.799 V，达到或低于此值停机' : '2.700 – 10.800 V'),
               onChanged: (s) => refresh(() => volts = s.trim()),
             ),
             gap(12),
+            if (split) ...[
+              TextFormField(
+                initialValue: startText,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: '启动电压', suffixText: 'V',
+                  helperText: '高于保护电压，最高 10.800 V',
+                  errorText: startText.isNotEmpty && !startOk ? '请填更高的启动电压，最多三位小数' : null,
+                ),
+                onChanged: (s) => refresh(() => startText = s.trim()),
+              ),
+              gap(12),
+            ],
             TextFormField(
               initialValue: seconds,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                  labelText: '连续高于门槛',
+              decoration: InputDecoration(
+                  labelText: split ? '启动稳定时间' : '连续高于门槛',
                   suffixText: '秒',
                   helperText: '0.1 – 60.0 秒，步长 0.1 秒'),
               onChanged: (s) => refresh(() => seconds = s.trim()),
             ),
             gap(16),
-            const Text('适用于开关和测试。接近门槛自动减速，达到或低于门槛停机。请预留压降和测量误差。'),
+            Text(split ? '达到启动电压时绿灯常亮。常规启动还需连续达标，重启续行跳过计时。运行中低于启动电压仍可运行，降到保护电压即停。' : '旧固件使用同一门槛。升级至 1.1.7 可分别设置启动和保护电压。'),
           ]),
           actions: [
             TextButton(
@@ -330,15 +349,22 @@ extension Panels on _ScreenState {
                 '保存保护设置',
                 Icons.save_outlined,
                 valid
-                    ? () => Navigator.pop(
-                        ctx, (v * 1000).round() * 1000 + (t * 10).round())
+                    ? () {
+                        final low = (v * 1000).round();
+                        final ticks = (t * 10).round();
+                        Navigator.pop(ctx, split
+                            ? low.toString().padLeft(5, '0') +
+                                (start * 1000).round().toString().padLeft(5, '0') +
+                                ticks.toString().padLeft(3, '0')
+                            : (low * 1000 + ticks).toString());
+                      }
                     : null),
           ],
         );
       }),
     );
     if (result != null && d.ready && !d.active) {
-      await d.request('guard', '$result');
+      await d.request(split ? 'levels' : 'guard', result);
     }
   }
 
@@ -537,15 +563,19 @@ extension Panels on _ScreenState {
                 : guard == 4
                     ? teal
                     : orange),
+        if (d.state.containsKey('start_mv') && stable > 0) ...[
+          gap(6),
+          txt('保护 '+(d.state['limit_mv']/1000).toStringAsFixed(3)+' V   ·   启动 '+(d.state['start_mv']/1000).toStringAsFixed(3)+' V',size:12),
+        ],
         if (waiting) ...[
           gap(8),
-          txt('续行等待中 · 电压高于门槛后将自动缓启动',color:orange,weight:FontWeight.w600),
+          txt('续行等待中 · 满足启动电压条件后将自动缓启动',color:orange,weight:FontWeight.w600),
           txt('松开 RUN、按 KEY 或点停止可取消本次续行。',size:12,color:muted),
-        ] else if (stable > 0) ...[
+        ] else if (stable > 0 && !d.active) ...[
           gap(8),
           LinearProgressIndicator(value: (elapsed / stable).clamp(0.0, 1.0)),
           gap(6),
-          txt('门槛 ${(d.state["limit_mv"] / 1000).toStringAsFixed(3)} V   ·   ${(elapsed / 1000).toStringAsFixed(1)} / ${(stable / 1000).toStringAsFixed(1)} 秒',
+          txt(d.state.containsKey('start_mv') ? '启动稳定时间  '+(elapsed/1000).toStringAsFixed(1)+' / '+(stable/1000).toStringAsFixed(1)+' 秒' : '门槛 ${(d.state["limit_mv"] / 1000).toStringAsFixed(3)} V   ·   ${(elapsed / 1000).toStringAsFixed(1)} / ${(stable / 1000).toStringAsFixed(1)} 秒',
               size: 12),
         ],
         gap(8),
@@ -791,7 +821,7 @@ extension Panels on _ScreenState {
             txt('目标占空比为目标电压 ÷ 母线电压，最高 100%。固件 1.1.4 起，启动和重启续行从 0% 缓升，每 20 ms 最多增加 1 个百分点。达到欠压门槛立即停机。请勿超过电机额定电压。',size:13),
             SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('重启自动续行'),
               value:resume,onChanged:(v)=>refresh(()=>resume=v)),
-            if(resume) txt('固件 1.1.5 起，上电时 GPIO4 持续接地将一直等待有效电压，超过门槛即缓启动，跳过稳定计时。维护前断开动力。',color:red,size:13),
+            if(resume) txt('固件 1.1.5 起，上电时 GPIO4 持续接地将一直等待有效电压，满足启动电压条件即缓启动，跳过稳定计时。维护前断开动力。',color:red,size:13),
           ])),
           actions:[
             TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
@@ -1001,8 +1031,9 @@ extension Panels on _ScreenState {
               spacing: 12,
               runSpacing: 10,
               children: [
-                tag('绿慢闪  允许启动',
+                tag('绿闪渐快  接近启动电压',
                     dark ? const Color(0xff63e4b2) : const Color(0xff087b53)),
+                tag('绿常亮  达到启动电压', teal),
                 tag('蓝短亮  蓝牙已开',
                     dark ? const Color(0xff82b2ff) : const Color(0xff2563dc)),
                 tag('橙灯  正转', orange),

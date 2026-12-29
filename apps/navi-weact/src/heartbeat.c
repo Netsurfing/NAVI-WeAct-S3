@@ -21,7 +21,7 @@ static void heartbeat(void *a, void *b, void *c)
 {
 	const struct device *led = DEVICE_DT_GET(DT_ALIAS(rgb0));
 	const struct device *tx = DEVICE_DT_GET(DT_PARENT(DT_ALIAS(rgb0)));
-	unsigned phase = 0;
+	unsigned phase = 0, green_phase = 0;
 	int previous = -1;
 	while (device_is_ready(led)) {
 		int duty, fault;
@@ -73,11 +73,25 @@ static void heartbeat(void *a, void *b, void *c)
 			}
 		} else if (atomic_get(&radio_error)) {
 			pixel.r = phase % 6 < 3 ? 16 : 0;
-		} else if (motor_can_start()) {
-			pixel.g = phase % 20 < 3 ? 10 : 0;
-		} else if (fault || r.error) {
-			pixel.r = phase % 6 < 3 ? 16 : 0;
+		} else {
+			int period = motor_green_period();
+			if (period > 0) {
+				/* Accumulate phase so changing voltage cannot skip a pulse. */
+				pixel.g = green_phase < 500 ? 10 : 0;
+				green_phase = (green_phase + (1000 + period / 2) / period) % 1000;
+			} else {
+				green_phase = 0;
+				if (!period) {
+					pixel.g = 10;
+				} else if (fault || r.error) {
+					pixel.r = phase % 6 < 3 ? 16 : 0;
+				}
+			}
 		}
+		/* Dim the onboard RGB only, including errors and KEY feedback. */
+		pixel.r /= 2;
+		pixel.g /= 2;
+		pixel.b /= 2;
 		int color = (pixel.r << 16) | (pixel.g << 8) | pixel.b;
 
 		if (color != previous || phase % 20 == 0) {
