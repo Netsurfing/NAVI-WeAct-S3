@@ -113,7 +113,8 @@
 	status = "okay";
 };
 &i2c1 { status = "disabled"; };
-&wifi { status = "okay"; };
+&wifi { status = "disabled"; };
+&esp32_bt_hci { status = "okay"; };
 
 &ledc0 {
 	pinctrl-0 = <&navi_indicator>;

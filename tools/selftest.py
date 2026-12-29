@@ -40,6 +40,7 @@ extern atomic_t updating;
 static int64_t clock_ms;
 static int fault, key, awake, pulse, backpulse, run, stored;
 static int voltage=7900, saved_guard;
+static int write_voltage(uint32_t v) { return 0; }
 static int write_guard(uint32_t v) { saved_guard=v; return 0; }
 static int store_drive(uint8_t v) { stored=v; return 0; }
 static struct { int period; } drive = {50000}, back = {50000};
@@ -50,8 +51,6 @@ static struct { int period; } drive = {50000}, back = {50000};
 struct reading { int mv, ma, mw, alert, shunt, error; };
 static int taps, toggles;
 static void debug_audio(int v) { taps++; }
-static int grants;
-static void radio_authorize(void) { grants++; }
 static void radio_toggle(void) { toggles++; }
 static int atomic_clear(atomic_t *p) { int v=*p; *p=0; return v; }
 struct device;
@@ -80,9 +79,7 @@ static int i2c_write_read(const struct device *dev, uint16_t address, const void
 }
 """ + motor[motor.index("static bool ready"):motor.index("static void monitor")] + ina[
         ina.index("static int read16"):ina.index("static void convert")] + ina[
-        ina.index("static void convert"):ina.index("static void sample")] + link[
-        link.index("#define PSK_MIN_LEN"):link.index("/* Existing 24")] + link[
-        link.index("static int hex_nibble"):link.index("static int setup_ap")] + """
+        ina.index("static void convert"):ina.index("static void sample")] + link[link.index("#define PSK_MIN_LEN"):link.index("static int password_read")] + """
 static void key_poll(int down) {
     static int held, gap, clicks;
     static bool consumed=true;
@@ -115,24 +112,8 @@ struct k_work;
 int simulate_motor(void) {
     struct reading r={0};
     uint16_t found=0;
-    uint8_t psk[64];
-    char decoded[64];
-    memset(psk, 'A', sizeof(psk));
-    CHECK(!passphrase_valid(psk, 8) && !passphrase_valid(psk, 63));
-    CHECK(passphrase_valid(psk, 7) < 0 && passphrase_valid(psk, 64) < 0);
-    psk[0]=0x1f; CHECK(passphrase_valid(psk, 8) < 0);
-    psk[0]=0x7f; CHECK(passphrase_valid(psk, 8) < 0);
-    psk[0]=0x80; CHECK(passphrase_valid(psk, 8) < 0);
-    psk[0]=0x20; CHECK(!passphrase_valid(psk, 8));
-    psk[0]=0x7e; CHECK(!passphrase_valid(psk, 8));
-    CHECK(passphrase_decode("4e617669546573742d38383333", decoded, sizeof(decoded)) == 13);
-    CHECK(!strcmp(decoded, "NaviTest-8833"));
-    CHECK(passphrase_decode("4e6176692054657374", decoded, sizeof(decoded)) == 9);
-    CHECK(!strcmp(decoded, "Navi Test"));
-    CHECK(passphrase_decode("4e617669546573742d3838333", decoded, sizeof(decoded)) < 0);
-    CHECK(passphrase_decode("4e617669546573742d3838333g", decoded, sizeof(decoded)) < 0);
-    CHECK(passphrase_decode("0011223344556677", decoded, sizeof(decoded)) < 0);
-    CHECK(passphrase_decode("4e617669546573", decoded, sizeof(decoded)) < 0);
+    CHECK(!passphrase_valid((const uint8_t *)"012345",6));
+    CHECK(passphrase_valid((const uint8_t *)"12345a",6)<0 && passphrase_valid((const uint8_t *)"12345",5)<0);
     memset(sim_present,0,sizeof(sim_present));
     sim_reads=0;
     CHECK(detect_address(&found)==-ENODEV && sim_reads==16);
@@ -141,10 +122,14 @@ int simulate_motor(void) {
     sim_manufacturer[1]=0x5449; sim_device_id[1]=0x2250;
     sim_manufacturer[4]=0x5449; sim_device_id[4]=0x2260;
     CHECK(!detect_address(&found) && found==0x44);
+    CHECK(!passphrase_valid((const uint8_t *)"012345",6));
+    CHECK(passphrase_valid((const uint8_t *)"12345a",6)<0 && passphrase_valid((const uint8_t *)"12345",5)<0);
     memset(sim_present,0,sizeof(sim_present));
     sim_present[15]=true;
     sim_manufacturer[15]=0x5449; sim_device_id[15]=0x2261;
     CHECK(!detect_address(&found) && found==0x4f);
+    CHECK(!passphrase_valid((const uint8_t *)"012345",6));
+    CHECK(passphrase_valid((const uint8_t *)"12345a",6)<0 && passphrase_valid((const uint8_t *)"12345",5)<0);
     memset(sim_present,0,sizeof(sim_present));
     sim_present[0]=true;
     sim_manufacturer[0]=0x5449; sim_device_id[0]=0x2260;
@@ -203,7 +188,7 @@ int simulate_motor(void) {
     CHECK(!motor_cmd("start",30) && !motor_cmd("stop",0));
     presses(2,0);
     presses(7,1); presses(38,0);
-    CHECK(feedback==18 && grants==1 && !toggles && !taps);
+    CHECK(feedback==18 && !toggles && !taps);
     feedback=0;
     presses(7,1); presses(10,0); presses(8,1); presses(40,0);
     CHECK(taps==1 && !toggles && feedback==0);
@@ -294,6 +279,16 @@ int simulate_motor(void) {
     presses(10,0);
     for(int i=0;i<3;i++){presses(6,1); presses(9,0);}
     CHECK(!motor_debug() && !target);
+    run=0; fault=0; key=0; clock_ms+=3000;
+    CHECK(!voltage_save(40001) && voltage_setting()==40001);
+    CHECK(voltage_save(40002)<0 && voltage_save(108011)<0);
+    CHECK(voltage_duty(8000)==50 && voltage_duty(6000)==67 && voltage_duty(3500)==100);
+    configure_guard(2700100); boot_pending=true; boot_until=clock_ms+500;
+    run=1; voltage=8000; presses(5,0); CHECK(physical && actual==50);
+    voltage=3500; presses(1,0); CHECK(actual==100);
+    voltage=2700; presses(1,0); CHECK(!target && !awake);
+    voltage=8000; presses(100,0); CHECK(!target);
+    run=0; presses(6,0); CHECK(!voltage_save(0));
     CHECK(!lit && ticks==10 && percent==50);
     place_led_hit(); CHECK(lit && led_pulse==500000);
     clock_ms+=900; place_led_hit();

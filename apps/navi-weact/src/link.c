@@ -4,9 +4,10 @@
 #include "place_led.h"
 #include "motor.h"
 #include <zephyr/app_version.h>
-#include <zephyr/net/dhcpv4_server.h>
-#include <zephyr/net/wifi_mgmt.h>
-#include <zephyr/net/socket.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/hci.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/random/random.h>
 #include <zephyr/logging/log.h>
@@ -15,14 +16,14 @@
 
 LOG_MODULE_REGISTER(navi_link, LOG_LEVEL_INF);
 
-#define FILE_PSK PLACES_MOUNT "/ap.key"
-#define TMP_PSK PLACES_MOUNT "/ap.tmp"
-#define HOST "192.168.47.1"
+#define FILE_PSK PLACES_MOUNT "/ble.pin"
+#define TMP_PSK PLACES_MOUNT "/ble.tmp"
 
 enum radio_action {
 	RADIO_OFF,
 	RADIO_ON,
 	RADIO_TOGGLE,
+	RADIO_RESTART,
 };
 
 struct radio_request {
@@ -51,8 +52,8 @@ void radio_toggle(void)
 	}
 }
 
-#define PSK_MIN_LEN 8
-#define PSK_MAX_LEN 63
+#define PSK_MIN_LEN 6
+#define PSK_MAX_LEN 6
 
 static int passphrase_valid(const uint8_t *key, size_t length)
 {
@@ -60,14 +61,13 @@ static int passphrase_valid(const uint8_t *key, size_t length)
 		return -EINVAL;
 	}
 	for (size_t i = 0; i < length; i++) {
-		if (key[i] < 0x20 || key[i] > 0x7e) {
+		if (key[i] < 0x30 || key[i] > 0x39) {
 			return -EINVAL;
 		}
 	}
 	return 0;
 }
 
-/* Existing 24-character hex keys are valid WPA2 passphrases too. */
 static int password_read(char *key, size_t size)
 {
 	if (size <= PSK_MAX_LEN) {
@@ -121,105 +121,149 @@ static int password_write(const char *key, size_t length)
 	return fs_rename(TMP_PSK, FILE_PSK);
 }
 
-static int hex_nibble(char c)
+static uint32_t passkey;
+static atomic_t connected;
+static atomic_t generation;
+static bool initialized;
+static struct bt_conn *current;
+static K_MUTEX_DEFINE(conn_lock);
+static char answer[256];
+static uint32_t challenge, challenge_peer, replay_peer;
+static int64_t expires;
+static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size);
+
+static uint32_t pairing_code(struct bt_conn *conn)
 {
-	if (c >= '0' && c <= '9') {
-		return c - '0';
-	}
-	if (c >= 'a' && c <= 'f') {
-		return c - 'a' + 10;
-	}
-	if (c >= 'A' && c <= 'F') {
-		return c - 'A' + 10;
-	}
-	return -1;
+	return passkey;
 }
 
-static int passphrase_decode(const char *hex, char *key, size_t size)
+static struct bt_conn_auth_cb auth = {
+	.app_passkey = pairing_code,
+};
+
+static ssize_t ble_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			 const void *data, uint16_t len, uint16_t offset, uint8_t flags)
 {
-	size_t digits = strlen(hex);
-	if ((digits & 1) || digits / 2 < PSK_MIN_LEN ||
-	    digits / 2 > PSK_MAX_LEN || digits / 2 >= size) {
-		return -EINVAL;
+	char buf[48];
+	if (!radio_active() || !atomic_get(&connected) || offset || !len ||
+	    len >= sizeof(buf) || memchr(data, 0, len)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
-	size_t length = digits / 2;
-	for (size_t i = 0; i < length; i++) {
-		int high = hex_nibble(hex[i * 2]);
-		int low = hex_nibble(hex[i * 2 + 1]);
-		if (high < 0 || low < 0) {
-			return -EINVAL;
-		}
-		key[i] = (char)((high << 4) | low);
+	memcpy(buf, data, len);
+	buf[len] = 0;
+	char *arg = strchr(buf, ' ');
+	if (arg) {
+		*arg++ = 0;
 	}
-	key[length] = 0;
-	int rc = passphrase_valid((const uint8_t *)key, length);
-	return rc ? rc : (int)length;
+	dispatch(buf, arg ? arg : "", atomic_get(&generation), answer, sizeof(answer));
+	return len;
 }
 
-static int setup_ap(bool enable)
+static ssize_t ble_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			void *buf, uint16_t len, uint16_t offset)
 {
-	char key[PSK_MAX_LEN + 1] = {0};
-	struct net_if *iface = net_if_get_default();
-	if (!iface) {
-		return -ENODEV;
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, answer, strlen(answer));
+}
+
+#define NAVI_UUID(id) BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(id, 0xc367, 0x4aba, 0x9241, 0x12777ab9d301))
+BT_GATT_SERVICE_DEFINE(navi_service,
+	BT_GATT_PRIMARY_SERVICE(NAVI_UUID(0x60ef0001)),
+	BT_GATT_CHARACTERISTIC(NAVI_UUID(0x60ef0002),
+		BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+		BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_WRITE_AUTHEN,
+		ble_read, ble_write, NULL)
+);
+
+static const struct bt_data ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL,
+		BT_UUID_128_ENCODE(0x60ef0001, 0xc367, 0x4aba, 0x9241, 0x12777ab9d301)),
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME)-1),
+};
+
+static int advertise(void)
+{
+	return bt_le_adv_start(BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 320, 480, NULL),
+			       ad, ARRAY_SIZE(ad), NULL, 0);
+}
+
+static void on_connect(struct bt_conn *conn, uint8_t err)
+{
+	if (err) {
+		return;
 	}
+	k_mutex_lock(&conn_lock, K_FOREVER);
+	if (!radio_active()) {
+		k_mutex_unlock(&conn_lock);
+		bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		return;
+	}
+	current = bt_conn_ref(conn);
+	answer[0] = 0;
+	atomic_inc(&generation);
+	atomic_set(&connected, 1);
+	k_mutex_unlock(&conn_lock);
+}
+
+static void on_disconnect(struct bt_conn *conn, uint8_t reason)
+{
+	k_mutex_lock(&conn_lock, K_FOREVER);
+	if (current == conn) {
+		atomic_clear(&connected);
+		bt_conn_unref(current);
+		current = NULL;
+	}
+	k_mutex_unlock(&conn_lock);
+}
+
+static void recycled(void)
+{
+	struct radio_request request = {.action = RADIO_RESTART};
+	k_msgq_put(&radio_jobs, &request, K_NO_WAIT);
+}
+
+BT_CONN_CB_DEFINE(navi_connections) = {
+	.connected = on_connect,
+	.disconnected = on_disconnect,
+	.recycled = recycled,
+};
+
+static int setup_ble(bool enable)
+{
 	if (!enable) {
-		int rc = net_mgmt(NET_REQUEST_WIFI_AP_DISABLE, iface, NULL, 0);
-		if (!rc) {
-			atomic_clear(&active);
-			net_dhcpv4_server_stop(iface);
+		atomic_clear(&active);
+		k_mutex_lock(&conn_lock, K_FOREVER);
+		struct bt_conn *conn = current ? bt_conn_ref(current) : NULL;
+		k_mutex_unlock(&conn_lock);
+		if (conn) {
+			bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			bt_conn_unref(conn);
 		}
+		return bt_le_adv_stop();
+	}
+	char pin[7];
+	int rc = password_read(pin, sizeof(pin));
+	if (rc < 0) {
 		return rc;
 	}
-	int key_length = password_read(key, sizeof(key));
-	if (key_length < 0) {
-		return key_length;
-	}
-	static bool assigned;
-	struct net_in_addr addr, mask;
-	net_addr_pton(NET_AF_INET, HOST, &addr);
-	net_addr_pton(NET_AF_INET, "255.255.255.0", &mask);
-	if (!assigned) {
-		if (!net_if_ipv4_addr_add(iface, &addr, NET_ADDR_MANUAL, 0) ||
-		    !net_if_ipv4_set_netmask_by_addr(iface, &addr, &mask)) {
-			return -EIO;
+	passkey = strtoul(pin, NULL, 10);
+	if (!initialized) {
+		rc = bt_enable(NULL);
+		if (rc) {
+			return rc;
 		}
-		assigned = true;
-	}
-	struct wifi_connect_req_params ap = {
-		.ssid = (const uint8_t *)"NAVI-S3", .ssid_length = 7,
-		.psk = (const uint8_t *)key, .psk_length = key_length,
-		.security = WIFI_SECURITY_TYPE_PSK, .channel = 6,
-		.band = WIFI_FREQ_BAND_2_4_GHZ,
-	};
-	int rc = net_mgmt(NET_REQUEST_WIFI_AP_ENABLE, iface, &ap, sizeof(ap));
-	if (rc) {
-		return rc;
-	}
-	/* Bring the radio up before attaching the DHCP socket service. */
-	addr.s4_addr[3] = 10;
-	rc = net_dhcpv4_server_start(iface, &addr);
-	if (rc) {
-		(void)net_mgmt(NET_REQUEST_WIFI_AP_DISABLE, iface, NULL, 0);
-		return rc;
+		rc = bt_conn_auth_cb_register(&auth);
+		if (rc) {
+			return rc;
+		}
+		initialized = true;
 	}
 	atomic_set(&active, 1);
-	return 0;
-}
-
-/* A short idle KEY press permits one remote admin command for 15 seconds. */
-static atomic_t admin_grant;
-void radio_authorize(void)
-{
-	if (radio_active()) {
-		atomic_set(&admin_grant, k_uptime_get_32() | 1U);
+	rc = advertise();
+	if (rc) {
+		atomic_clear(&active);
 	}
-}
-
-static bool admin_allowed(void)
-{
-	uint32_t stamp = atomic_clear(&admin_grant);
-	return stamp && ((k_uptime_get_32() | 1U) - stamp) < 15000U;
+	return rc;
 }
 
 static int apply_radio(enum radio_action action)
@@ -234,15 +278,14 @@ static int apply_radio(enum radio_action action)
 			enable ? "on" : "off");
 		return -EBUSY;
 	}
-	atomic_clear(&admin_grant);
-	int rc = setup_ap(enable);
+	int rc = setup_ble(enable);
 	atomic_set(&radio_error, rc);
 	motor_release_update();
 	LOG_INF("Radio %s result %d", enable ? "on" : "off", rc);
 	return rc;
 }
 
-/* USB/USB-shell entry. The AP server thread owns all radio transitions. */
+/* USB/USB-shell entry. The BLE control thread owns all radio transitions. */
 static int radio_command(enum radio_action action)
 {
 	struct radio_request request = {
@@ -266,36 +309,29 @@ static int radio_command(enum radio_action action)
 	return rc;
 }
 
-/* Every wireless start needs a fresh, short-lived challenge from status.
- * Retransmitted keep packets can never restart a stopped motor. */
-static uint32_t challenge;
-static uint32_t challenge_peer, replay_peer;
-static int64_t expires;
-/* Only the AP thread sets this flag and completes the reserved shutdown. */
-static bool pending_off;
 static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 {
-	bool wifi = peer != 0;
+	bool wireless = peer != 0;
 	int rc = -EINVAL;
 	char *end;
 	long value = strtol(arg, &end, 10);
 	bool valid = end != arg && !*end && value >= 0 && value <= 1000;
 	if (!strcmp(op, "status")) {
 		rc = 0;
-		if (wifi) {
+		if (wireless) {
 			challenge_peer = peer;
 			challenge = sys_rand32_get();
 			expires = k_uptime_get() + 1000;
 		}
 	} else if (!strcmp(op, "stop")) {
-		if (wifi) {
+		if (wireless) {
 			challenge = 0;
 		}
 		rc = motor_cmd(op, 0);
 	} else if (!strcmp(op, "replay") || !strcmp(op, "renew")) {
-		if (!wifi && !*arg) {
+		if (!wireless && !*arg) {
 			rc = motor_cmd(op, 0);
-		} else if (wifi && radio_active() && *arg && strlen(arg) <= 8 &&
+		} else if (wireless && radio_active() && *arg && strlen(arg) <= 8 &&
 			   strspn(arg, "0123456789abcdefABCDEF") == strlen(arg)) {
 			uint32_t token = strtoul(arg, NULL, 16);
 			rc = -EACCES;
@@ -314,48 +350,24 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 		}
 	} else if (!strcmp(op, "tone")) {
 		rc = debug_audio(-1);
-	} else if (!strcmp(op, "radio")) {
-		if (wifi) {
-			if (strcmp(arg, "off") || !admin_allowed()) {
-				rc = -EACCES;
-			} else if (!motor_reserve_update()) {
-				rc = -EBUSY;
-			} else {
-				pending_off = true;
-				rc = 0;
-			}
-		} else if (!strcmp(arg, "on")) {
+	} else if (!wireless && !strcmp(op, "radio")) {
+		if (!strcmp(arg, "on")) {
 			rc = radio_command(RADIO_ON);
 		} else if (!strcmp(arg, "off")) {
 			rc = radio_command(RADIO_OFF);
 		}
-	} else if (!wifi && !strcmp(op, "pair") && strlen(arg) == 24 &&
-		   strspn(arg, "0123456789abcdef") == 24) {
+	} else if (!wireless && !strcmp(op, "pin")) {
 		if (radio_active() || !motor_reserve_update()) {
 			rc = -EBUSY;
 		} else {
-			rc = password_write(arg, 24);
+			rc = password_write(arg, strlen(arg));
 			motor_release_update();
 			if (!rc) {
 				atomic_clear(&radio_error);
 			}
 		}
-	} else if (!strcmp(op, "pairhex")) {
-		char key[PSK_MAX_LEN + 1];
-		int length = passphrase_decode(arg, key, sizeof(key));
-		if (length < 0) {
-			rc = length;
-		} else if (wifi && !admin_allowed()) {
-			rc = -EACCES;
-		} else if ((!wifi && radio_active()) || !motor_reserve_update()) {
-			rc = -EBUSY;
-		} else {
-			rc = password_write(key, (size_t)length);
-			motor_release_update();
-			if (!rc) {
-				atomic_clear(&radio_error);
-			}
-		}
+	} else if (!strcmp(op, "volts") && end != arg && !*end && value >= 0 && value <= 108001) {
+		rc = voltage_save(value);
 	} else if (valid && !strcmp(op, "volume")) {
 		rc = debug_audio(value);
 	} else if (valid && !strcmp(op, "shunt")) {
@@ -371,9 +383,9 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 	} else if (valid && !strcmp(op, "keep")) {
 		rc = motor_cmd(op, value);
 	} else if (value >= 1 && value <= 100 && !strcmp(op, "start")) {
-		if (!wifi && valid) {
+		if (!wireless && valid) {
 			rc = motor_cmd(op, value);
-		} else if (wifi && peer == challenge_peer && *end == ',' && challenge && k_uptime_get() < expires) {
+		} else if (wireless && peer == challenge_peer && *end == ',' && challenge && k_uptime_get() < expires) {
 			uint32_t nonce = strtoul(end + 1, &end, 16);
 			if (!*end && nonce == challenge) {
 				challenge = 0;
@@ -390,10 +402,10 @@ static int dispatch(char *op, char *arg, uint32_t peer, char *out, size_t size)
 	int guard = guard_status(&threshold, &duration, &elapsed);
 	int ticks, percent, on;
 	int led_rc = place_led_status(&ticks, &percent, &on);
-	snprintk(out, size, "L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
-		 ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
+	snprintk(out, size, "E %d L %d %d %d %d D %d P 1 V %d %d %d %d M %d %d %d %d S3 %s %d %d %d %d %d %d %d %d %d %d %d %d %d %x END",
+		 voltage_setting(), ticks, percent, on, led_rc, motor_debug(), threshold, duration, elapsed, guard, dir, saved, speed, local, APP_VERSION_STRING, rc, target, duty, fault, r.error,
 		 r.mv, r.ma, r.mw, r.alert, r.shunt, debug_audio(-2),
-		 radio_active(), (int)atomic_get(&radio_error), wifi && peer == challenge_peer ? challenge : 0);
+		 radio_active(), (int)atomic_get(&radio_error), wireless && peer == challenge_peer ? challenge : 0);
 	return rc;
 }
 
@@ -405,82 +417,30 @@ static int command(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 SHELL_CMD_ARG_REGISTER(s3, NULL,
-		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/pair/pairhex/radio on|off",
+		       "status/led ticks,percent|test|off/guard/dir/preset/start/keep/replay/renew/stop/tone/volume/shunt/volts/pin/radio on|off",
 		       command, 2, 1);
 
 static void server(void *a, void *b, void *c)
 {
-	struct net_sockaddr_in local = {
-		.sin_family = NET_AF_INET, .sin_port = net_htons(8833),
-	};
-	int fd = -1;
+	struct radio_request request;
 	for (;;) {
-		struct radio_request request;
-		if (!k_msgq_get(&radio_jobs, &request, K_MSEC(150))) {
-			int rc = apply_radio(request.action);
-			if (request.reply) {
-				atomic_set(&reply_result, rc);
-				k_sem_give(&radio_reply_sem);
-			}
-			if (!radio_active() && fd >= 0) {
-				zsock_close(fd);
-				fd = -1;
-			}
-		}
-		if (!radio_active()) {
-			continue;
-		}
-		if (fd < 0) {
-			fd = zsock_socket(NET_AF_INET, NET_SOCK_DGRAM, NET_IPPROTO_UDP);
-			if (fd < 0 || zsock_bind(fd, (void *)&local, sizeof(local))) {
-				atomic_set(&radio_error, -errno);
-				if (fd >= 0) {
-					zsock_close(fd);
-					fd = -1;
+		k_msgq_get(&radio_jobs, &request, K_FOREVER);
+		if (request.action == RADIO_RESTART) {
+			if (radio_active() && !atomic_get(&connected)) {
+				int rc = advertise();
+				if (rc && rc != -EALREADY) {
+					atomic_set(&radio_error, rc);
+					atomic_clear(&active);
 				}
-				k_msleep(500);
-				continue;
 			}
-			atomic_clear(&radio_error);
-		}
-		struct zsock_pollfd poll = { .fd = fd, .events = ZSOCK_POLLIN };
-		if (zsock_poll(&poll, 1, 150) <= 0) {
 			continue;
 		}
-		struct net_sockaddr_in peer;
-		net_socklen_t len = sizeof(peer);
-		char buf[144], out[256];
-		int n = zsock_recvfrom(fd, buf, sizeof(buf), 0, (void *)&peer, &len);
-		if (n <= 0 || n >= sizeof(buf)) {
-			continue;
-		}
-		if (memchr(buf, 0, n)) {
-			continue;
-		}
-		buf[n] = 0;
-		char *arg = strchr(buf, ' ');
-		if (arg) {
-			*arg++ = 0;
-		}
-		/* Clients use ephemeral UDP ports. Bind replay to IPv4 + session. */
-		uint32_t source;
-		memcpy(&source, &peer.sin_addr, sizeof(source));
-		if (!source) {
-			continue;
-		}
-		dispatch(buf, arg ? arg : "", source, out, sizeof(out));
-		zsock_sendto(fd, out, strlen(out), 0, (void *)&peer, len);
-		if (pending_off) {
-			pending_off = false;
-			k_msleep(150);
-			int rc = setup_ap(false);
-			atomic_set(&radio_error, rc);
-			if (!rc) {
-				zsock_close(fd);
-				fd = -1;
-			}
-			motor_release_update();
+		int rc = apply_radio(request.action);
+		if (request.reply) {
+			atomic_set(&reply_result, rc);
+			k_sem_give(&radio_reply_sem);
 		}
 	}
 }
-K_THREAD_DEFINE(ap_server, 4608, server, NULL, NULL, NULL, 7, 0, 0);
+
+K_THREAD_DEFINE(ble_server, 6144, server, NULL, NULL, NULL, 7, 0, 0);
